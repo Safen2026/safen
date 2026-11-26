@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import { AppState } from 'react-native';
 import { RealtimePostgresChangesPayload } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
-import { contactEvents } from '../lib/events';
+import { contactEvents, radarEvents } from '../lib/events';
 import { Notifications, isExpoGo } from '../lib/expoNotifications';
 
 
@@ -85,6 +85,18 @@ export function useNotifications() {
         // Signal contacts screen to refresh when sender gets accept/decline response
         if (row.title === 'Request Accepted' || row.title === 'Request Declined') {
           contactEvents.emitRefresh();
+        }
+
+        // Signal Safety Radar map to refresh immediately on any emergency alert or cancellation
+        if (
+          row.type === 'sos' ||
+          row.type === 'medical' ||
+          row.type === 'police' ||
+          row.type === 'fire' ||
+          row.type === 'sos_ack' ||
+          row.is_community_broadcast
+        ) {
+          radarEvents.emitRefresh();
         }
 
         // Fire local banner only for new incoming notifications — not for

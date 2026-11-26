@@ -32,12 +32,13 @@ export default function MapScreen() {
   const [showPinModal, setShowPinModal] = useState(false);
   const handlePinClose = useCallback(() => setShowPinModal(false), []);
 
-  const { lat, lng, senderName, alertType, alertTitle } = useLocalSearchParams<{
+  const { lat, lng, senderName, alertType, alertTitle, alertId } = useLocalSearchParams<{
     lat?: string;
     lng?: string;
     senderName?: string;
     alertType?: string;
     alertTitle?: string;
+    alertId?: string;
   }>();
   const mapRef = React.useRef<MapView>(null);
 
@@ -93,6 +94,12 @@ export default function MapScreen() {
 
   // ── Jump to pin when navigated from alert notification ──────────────────────
   useEffect(() => {
+    if (alertId) {
+      setSelectedAlertId(alertId);
+    }
+  }, [alertId, setSelectedAlertId]);
+
+  useEffect(() => {
     if (isMapReady && lat && lng && mapRef.current) {
       const targetLat = parseFloat(lat);
       const targetLng = parseFloat(lng);
@@ -124,6 +131,12 @@ export default function MapScreen() {
   const parsedLat = React.useMemo(() => (lat ? parseFloat(lat) : NaN), [lat]);
   const parsedLng = React.useMemo(() => (lng ? parseFloat(lng) : NaN), [lng]);
   const hasPinCoords = !isNaN(parsedLat) && !isNaN(parsedLng);
+  const isCoveredByRadar = React.useMemo(() => {
+    if (!hasPinCoords) return false;
+    return radarAlerts.some(
+      (a) => a.id === alertId || (Math.abs(a.latitude - parsedLat) < 0.0001 && Math.abs(a.longitude - parsedLng) < 0.0001)
+    );
+  }, [hasPinCoords, radarAlerts, alertId, parsedLat, parsedLng]);
 
   const handleMarkerPress = useCallback((e: { stopPropagation: () => void }) => {
     e.stopPropagation();
@@ -228,8 +241,8 @@ export default function MapScreen() {
         // "my location" button doesn't hide behind it.
         mapPadding={{ top: 0, right: 0, bottom: 200, left: 0 }}
       >
-        {/* ── Notification-navigated alert pin ── */}
-        {hasPinCoords && (
+        {/* ── Notification-navigated alert pin (fallback only if not in radar) ── */}
+        {hasPinCoords && !isCoveredByRadar && (
           <Marker
             coordinate={{ latitude: parsedLat, longitude: parsedLng }}
             pinColor={colors.primary}

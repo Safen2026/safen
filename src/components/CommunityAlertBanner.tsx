@@ -14,6 +14,7 @@ import { useRouter } from 'expo-router';
 import * as Location from 'expo-location';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useTheme } from '../context/ThemeContext';
+import { supabase } from '../lib/supabase';
 import { useNotifications, type AppNotification } from '../hooks/useNotifications';
 import { getDistanceMeters } from '../utils/location';
 import { timeAgo } from '../utils/dateUtils';
@@ -39,6 +40,23 @@ export const CommunityAlertBanner = React.memo(function CommunityAlertBanner() {
   const [dismissedIds, setDismissedIds] = useState<string[]>([]);
   const [myCoords, setMyCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [isExpanded, setIsExpanded] = useState(false);
+  const [cancelledIds, setCancelledIds] = useState<Set<string>>(new Set());
+
+  // Listen for instant cancellation broadcasts over WebSocket
+  useEffect(() => {
+    const channel = supabase
+      .channel('community-banner-radar')
+      .on('broadcast', { event: 'radar_ping' }, (payload: any) => {
+        if (payload.payload?.action === 'cancelled' && payload.payload?.alertId) {
+          setCancelledIds((prev) => new Set([...prev, payload.payload.alertId]));
+        }
+      })
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, []);
 
   // Pulse animation for the emergency badge
   const pulseAnim = useRef(new Animated.Value(1)).current;
@@ -91,14 +109,17 @@ export const CommunityAlertBanner = React.memo(function CommunityAlertBanner() {
   // Build a set of alert_ids that have been cancelled/resolved
   // so we can exclude the original alert notification even if it's still in the list.
   const cancelledAlertIds = useMemo<Set<string>>(() => {
-    const ids = new Set<string>();
+    const ids = new Set<string>(cancelledIds);
     for (const n of notifications) {
-      if (n.alert_id && (n.title.startsWith('\u2705') || n.title.startsWith('✅'))) {
+      if (
+        n.alert_id &&
+        (n.title.startsWith('\u2705') || n.title.startsWith('✅') || n.type === 'sos_ack')
+      ) {
         ids.add(n.alert_id);
       }
     }
     return ids;
-  }, [notifications]);
+  }, [notifications, cancelledIds]);
 
   // Identify all active community alerts (newest-first), excluding cancelled and dismissed
   const activeAlerts = useMemo<AppNotification[]>(() => {

@@ -43,3 +43,20 @@ export const tripEvents = {
     tripShareListeners.forEach(cb => cb(payload));
   },
 };
+
+// ─── Radar Refresh Event Bus ─────────────────────────────────────────────────
+// Allows notification listeners or other hooks to immediately tell the
+// Safety Radar map to refresh without waiting for polling or manual refresh.
+
+const radarRefreshListeners = new Set<Listener>();
+
+export const radarEvents = {
+  onRefresh: (cb: Listener): (() => void) => {
+    radarRefreshListeners.add(cb);
+    return () => radarRefreshListeners.delete(cb);
+  },
+  emitRefresh: (): void => {
+    radarRefreshListeners.forEach((cb) => cb());
+  },
+};
+

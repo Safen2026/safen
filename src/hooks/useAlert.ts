@@ -353,6 +353,13 @@ export function useAlert() {
       });
     }
 
+    // Broadcast instant ping to all nearby devices on safety radar
+    supabase.channel('safety-radar-channel').send({
+      type: 'broadcast',
+      event: 'radar_ping',
+      payload: { alertId: data.id, action: 'created' },
+    }).catch(() => {});
+
     return 'ok';
   }, [getLocation, activeAlert, broadcastScope]);
 
@@ -398,6 +405,13 @@ export function useAlert() {
       if (insertErr) console.warn('Failed to insert cancellation event:', insertErr);
     });
 
+    // Broadcast instant ping to all nearby devices on safety radar
+    supabase.channel('safety-radar-channel').send({
+      type: 'broadcast',
+      event: 'radar_ping',
+      payload: { alertId: cancelledAlertId, action: 'cancelled' },
+    }).catch(() => {});
+
     return true;
   }, [activeAlert]);
 
@@ -428,7 +442,14 @@ export function useAlert() {
         console.warn('[useAlert] Failed to persist escalated scope to storage:', err);
       });
       setActiveAlert((prev) => (prev ? { ...prev, scope: 'both' } : null));
-      return true;
+      // Broadcast instant ping to all nearby devices on safety radar
+      supabase.channel('safety-radar-channel').send({
+        type: 'broadcast',
+        event: 'radar_ping',
+        payload: { alertId: activeAlert.id, action: 'escalated' },
+      }).catch(() => {});
+
+    return true;
     } catch (err) {
       console.warn('[useAlert] escalateToCommunity failed:', err);
       return false;

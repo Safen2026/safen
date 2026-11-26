@@ -228,6 +228,7 @@ const NotificationDetailsModalComponent = ({
       params.append('lat', lat.toString());
       params.append('lng', lng.toString());
       if (senderName) params.append('senderName', senderName);
+      if (notification?.alert_id) params.append('alertId', notification.alert_id);
       if (notification?.type) params.append('alertType', notification.type);
       if (notification?.title) params.append('alertTitle', notification.title);
       router.push(`/map?${params.toString()}`);

@@ -272,6 +272,20 @@ export async function notifySosCancelled(params: {
       }
     }
 
+    // Also include every user who received an original notification for this alert
+    const { data: originalNotifs } = await supabase
+      .from('notifications')
+      .select('recipient_id')
+      .eq('alert_id', params.alertId);
+
+    if (originalNotifs) {
+      for (const n of originalNotifs) {
+        if (n.recipient_id !== userId) {
+          allRecipientIds.add(n.recipient_id);
+        }
+      }
+    }
+
     if (allRecipientIds.size === 0) return;
 
     const rows = Array.from(allRecipientIds).map(recipientId => {

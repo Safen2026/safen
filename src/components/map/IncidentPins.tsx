@@ -97,9 +97,8 @@ export const IncidentPins = React.memo(
             key={alert.id}
             coordinate={{ latitude: alert.latitude, longitude: alert.longitude }}
             onPress={handlePress(alert)}
-            // tracksViewChanges=false is critical for performance on Android —
-            // it stops the map from re-rendering the custom view on every frame.
-            tracksViewChanges={false}
+            // Allow re-render when selection toggles without 60fps tracking
+            tracksViewChanges={selectedAlertId === alert.id}
             anchor={{ x: 0.5, y: 1 }}
           >
             <PinMarker

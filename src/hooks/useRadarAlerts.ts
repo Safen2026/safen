@@ -2,27 +2,20 @@
  * useRadarAlerts.ts
  *
  * Fetches active community-broadcast alerts near the user's location and
- * streams real-time updates via Supabase Realtime. Also fetches the
- * breadcrumb trail (location history) for a selected alert.
+ * streams real-time updates via Supabase Realtime + fast background heartbeat.
  *
- * Sources:
- *  1. 'alerts' table:
- *     - Active alerts from past 24h owned by user (User's own SOS)
- *     - Active alerts where user is an emergency contact or confirmed responder
- *  2. 'notifications' table:
- *     - Nearby community broadcast notifications (is_community_broadcast = true)
- *       delivered to this user within past 24h
- *
- * Filtering:
- *  - Enforces a strict 24-hour time window (eliminates stale/forgotten test alerts)
- *  - Excludes cancelled/resolved alerts
- *  - Computes exact Haversine distance client-side
- *  - Real-time updates on both 'alerts' and 'notifications' tables
+ * Guaranteed Live Updates:
+ *  1. Server RPC: calls get_radar_alerts (bidirectional contacts + nearby 5km).
+ *  2. Realtime WebSocket: listens on 'safety-radar-channel' broadcast & postgres_changes.
+ *  3. In-App Notification Hook: listens to radarEvents bus for instant local wakeups.
+ *  4. Heartbeat Poll: 4-second background check ensures pins drop automatically
+ *     even if WebSockets temporarily disconnect.
  */
 
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { AppState, AppStateStatus } from 'react-native';
 import { supabase } from '../lib/supabase';
-import { getDistanceMeters } from '../utils/location';
+import { radarEvents } from '../lib/events';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -70,9 +63,8 @@ interface UseRadarAlertsResult {
 // ── Constants ──────────────────────────────────────────────────────────────────
 
 const DEFAULT_RADIUS_METERS = 5000;
-const REALTIME_CHANNEL = 'radar-alerts-v2';
-/** Stale cutoff: Ignore any alert older than 24 hours */
-const MAX_ALERT_AGE_MS = 24 * 60 * 60 * 1000;
+const REALTIME_CHANNEL = 'safety-radar-channel';
+const HEARTBEAT_POLL_INTERVAL_MS = 4000;
 
 // ── Hook ───────────────────────────────────────────────────────────────────────
 
@@ -88,151 +80,68 @@ export function useRadarAlerts({
   const [breadcrumbs, setBreadcrumbs] = useState<Breadcrumb[]>([]);
   const [breadcrumbsLoading, setBreadcrumbsLoading] = useState(false);
 
-  // Keep stable ref to user's coordinates for realtime calculations
-  const coordsRef = useRef({ latitude, longitude });
-  coordsRef.current = { latitude, longitude };
+  // Keep stable ref for selected alert to avoid stale state in callbacks
+  const selectedAlertIdRef = useRef(selectedAlertId);
+  selectedAlertIdRef.current = selectedAlertId;
 
-  // ── Fetch active nearby alerts ────────────────────────────────────────────
+  const hasLoadedOnceRef = useRef(false);
 
-  const fetchAlerts = useCallback(async () => {
-    if (latitude == null || longitude == null) return;
+  // ── Fetch active nearby alerts via get_radar_alerts RPC ──────────────────────
 
-    setLoading(true);
-    setError(null);
+  const fetchAlerts = useCallback(
+    async (isSilent = false) => {
+      if (latitude == null || longitude == null) return;
 
-    try {
-      const { data: { session } } = await supabase.auth.getSession();
-      const currentUserId = session?.user?.id ?? null;
-      const cutoffTime = new Date(Date.now() - MAX_ALERT_AGE_MS).toISOString();
-
-      // Bounding box for pre-filtering (cheap)
-      const latDelta = radiusMeters / 111_320;
-      const lngDelta = radiusMeters / (111_320 * Math.cos((latitude * Math.PI) / 180));
-
-      // 1. Fetch from 'alerts' table (covers user's own alert, contacts, responders)
-      const alertsQuery = supabase
-        .from('alerts')
-        .select(
-          'id, type, latitude, longitude, created_at, user_id, profiles!alerts_user_id_fkey(full_name)'
-        )
-        .eq('status', 'active')
-        .gte('created_at', cutoffTime)
-        .gte('latitude', latitude - latDelta)
-        .lte('latitude', latitude + latDelta)
-        .gte('longitude', longitude - lngDelta)
-        .lte('longitude', longitude + lngDelta)
-        .order('created_at', { ascending: false })
-        .limit(50);
-
-      // 2. Fetch from 'notifications' table (covers community broadcasts received by user)
-      const notifsQuery = supabase
-        .from('notifications')
-        .select(
-          'id, alert_id, type, latitude, longitude, created_at, sender_name, is_community_broadcast'
-        )
-        .eq('is_community_broadcast', true)
-        .not('alert_id', 'is', null)
-        .gte('created_at', cutoffTime)
-        .order('created_at', { ascending: false })
-        .limit(50);
-
-      // 3. Fetch any cancellation notifications to weed out resolved alerts
-      const cancelNotifsQuery = supabase
-        .from('notifications')
-        .select('alert_id')
-        .eq('type', 'sos_ack')
-        .gte('created_at', cutoffTime);
-
-      const [alertsRes, notifsRes, cancelRes] = await Promise.all([
-        alertsQuery,
-        notifsQuery,
-        cancelNotifsQuery,
-      ]);
-
-      if (alertsRes.error && notifsRes.error) {
-        console.warn('[useRadarAlerts] fetch error:', alertsRes.error?.message, notifsRes.error?.message);
-        setError('Could not load nearby alerts.');
-        return;
+      // Only show full loading spinner on initial cold fetch
+      if (!isSilent && !hasLoadedOnceRef.current) {
+        setLoading(true);
       }
+      setError(null);
 
-      // Collect cancelled alert IDs
-      const cancelledIds = new Set<string>();
-      (cancelRes.data ?? []).forEach((c) => {
-        if (c.alert_id) cancelledIds.add(c.alert_id);
-      });
+      try {
+        const { data, error: rpcError } = await supabase.rpc('get_radar_alerts', {
+          p_lat: latitude,
+          p_lng: longitude,
+          p_radius_meters: radiusMeters,
+        });
 
-      const resultMap = new Map<string, RadarAlert>();
+        if (rpcError) {
+          console.warn('[useRadarAlerts] get_radar_alerts RPC error:', rpcError.message);
+          setError('Could not load nearby alerts.');
+          return;
+        }
 
-      // Process rows from 'alerts' table
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      (alertsRes.data ?? []).forEach((row: any) => {
-        const isOwn = currentUserId != null && row.user_id === currentUserId;
-        const rowLat = row.latitude ?? (isOwn ? latitude : null);
-        const rowLng = row.longitude ?? (isOwn ? longitude : null);
-
-        if (rowLat == null || rowLng == null) return;
-
-        const distanceMeters = getDistanceMeters(latitude, longitude, rowLat, rowLng);
-        if (distanceMeters > radiusMeters && !isOwn) return;
-
-        const profilesRaw = row.profiles;
-        const profile = Array.isArray(profilesRaw) ? (profilesRaw[0] ?? null) : profilesRaw ?? null;
-        const senderName = isOwn ? 'You' : (profile?.full_name ?? null);
-
-        resultMap.set(row.id, {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const parsed: RadarAlert[] = (data ?? []).map((row: any) => ({
           id: row.id,
           type: (row.type ?? 'sos') as AlertType,
-          latitude: rowLat,
-          longitude: rowLng,
-          distanceMeters: isOwn ? 0 : distanceMeters,
+          latitude: Number(row.latitude),
+          longitude: Number(row.longitude),
+          distanceMeters: Math.round(Number(row.distance_meters ?? 0)),
           createdAt: row.created_at,
-          senderName,
-          isOwn,
-        });
-      });
+          senderName: row.sender_name ?? 'Community Member',
+          isOwn: Boolean(row.is_own),
+        }));
 
-      // Process rows from 'notifications' table (community broadcasts)
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      (notifsRes.data ?? []).forEach((n: any) => {
-        const alertId = n.alert_id as string;
-        if (!alertId || resultMap.has(alertId) || cancelledIds.has(alertId)) return;
+        hasLoadedOnceRef.current = true;
 
-        const nLat: number | null = n.latitude ?? null;
-        const nLng: number | null = n.longitude ?? null;
-        if (nLat == null || nLng == null) return;
+        // If the selected alert was cancelled or resolved, clear selection
+        if (selectedAlertIdRef.current && !parsed.some((a) => a.id === selectedAlertIdRef.current)) {
+          setSelectedAlertId(null);
+        }
 
-        const distanceMeters = getDistanceMeters(latitude, longitude, nLat, nLng);
-        if (distanceMeters > radiusMeters) return;
+        setAlerts(parsed);
+      } catch (err) {
+        console.warn('[useRadarAlerts] unexpected error:', err);
+        setError('Something went wrong loading the radar.');
+      } finally {
+        setLoading(false);
+      }
+    },
+    [latitude, longitude, radiusMeters]
+  );
 
-        resultMap.set(alertId, {
-          id: alertId,
-          type: (n.type ?? 'sos') as AlertType,
-          latitude: nLat,
-          longitude: nLng,
-          distanceMeters,
-          createdAt: n.created_at,
-          senderName: n.sender_name ?? 'Community Member',
-          isOwn: false,
-        });
-      });
-
-      const parsed = Array.from(resultMap.values()).sort((a, b) => {
-        // Own alert always first, then closest by distance
-        if (a.isOwn && !b.isOwn) return -1;
-        if (!a.isOwn && b.isOwn) return 1;
-        return a.distanceMeters - b.distanceMeters;
-      });
-
-      setAlerts(parsed);
-    } catch (err) {
-      console.warn('[useRadarAlerts] unexpected error:', err);
-      setError('Something went wrong loading the radar.');
-    } finally {
-      setLoading(false);
-    }
-  }, [latitude, longitude, radiusMeters]);
-
-  // ── Fetch breadcrumbs for selected alert ─────────────────────────────────
+  // ── Fetch breadcrumbs for selected alert ─────────────────────────────────────
 
   const fetchBreadcrumbs = useCallback(async (alertId: string) => {
     setBreadcrumbsLoading(true);
@@ -241,9 +150,9 @@ export function useRadarAlerts({
     try {
       const { data, error: fetchError } = await supabase
         .from('locations')
-        .select('latitude, longitude, timestamp')
+        .select('latitude, longitude, recorded_at')
         .eq('alert_id', alertId)
-        .order('timestamp', { ascending: true })
+        .order('recorded_at', { ascending: true })
         .limit(200);
 
       if (fetchError) {
@@ -251,11 +160,13 @@ export function useRadarAlerts({
         return;
       }
 
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       setBreadcrumbs(
-        (data ?? []).map((r) => ({
-          latitude: r.latitude,
-          longitude: r.longitude,
-          timestamp: r.timestamp,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (data ?? []).map((r: any) => ({
+          latitude: Number(r.latitude),
+          longitude: Number(r.longitude),
+          timestamp: r.recorded_at,
         }))
       );
     } catch (err) {
@@ -265,20 +176,60 @@ export function useRadarAlerts({
     }
   }, []);
 
-  // ── Effect: fetch on location available / change ──────────────────────────
+  // ── Effect 1: fetch on location change / initial mount ───────────────────────
 
   useEffect(() => {
-    fetchAlerts();
+    fetchAlerts(false);
   }, [fetchAlerts]);
 
-  // ── Effect: Supabase Realtime subscriptions ───────────────────────────────
+  // ── Effect 2: In-App Event Bus (fires when local notification arrives) ────────
+
+  useEffect(() => {
+    const unsub = radarEvents.onRefresh(() => {
+      fetchAlerts(true);
+    });
+    return unsub;
+  }, [fetchAlerts]);
+
+  // ── Effect 3: AppState change (foreground refresh) ───────────────────────────
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (nextState: AppStateStatus) => {
+      if (nextState === 'active') {
+        fetchAlerts(true);
+      }
+    });
+    return () => {
+      sub.remove();
+    };
+  }, [fetchAlerts]);
+
+  // ── Effect 4: Fast Heartbeat Poller (guarantees auto-drop within 4s) ──────────
+
+  useEffect(() => {
+    if (latitude == null || longitude == null) return;
+
+    const intervalId = setInterval(() => {
+      fetchAlerts(true);
+    }, HEARTBEAT_POLL_INTERVAL_MS);
+
+    return () => {
+      clearInterval(intervalId);
+    };
+  }, [latitude, longitude, fetchAlerts]);
+
+  // ── Effect 5: Supabase Realtime (WebSocket Broadcast & Postgres Changes) ─────
 
   useEffect(() => {
     if (latitude == null || longitude == null) return;
 
     const channel = supabase
       .channel(REALTIME_CHANNEL)
-      // Listen for alerts changes
+      // Peer-to-peer WebSocket broadcast (instant <200ms)
+      .on('broadcast', { event: 'radar_ping' }, () => {
+        fetchAlerts(true);
+      })
+      // Postgres changes on alerts table
       .on(
         'postgres_changes',
         {
@@ -286,34 +237,11 @@ export function useRadarAlerts({
           schema: 'public',
           table: 'alerts',
         },
-        (payload) => {
-          if (payload.eventType === 'DELETE') {
-            setAlerts((prev) => prev.filter((a) => a.id !== payload.old?.id));
-            return;
-          }
-
-          const row = payload.new as {
-            id: string;
-            type: string;
-            latitude: number | null;
-            longitude: number | null;
-            status: string;
-            created_at: string;
-            user_id: string;
-          };
-
-          if (row.status !== 'active') {
-            // Cancelled or resolved
-            setAlerts((prev) => prev.filter((a) => a.id !== row.id));
-            setSelectedAlertId((prev) => (prev === row.id ? null : prev));
-            return;
-          }
-
-          // Active alert insert or update -> refresh radar
-          fetchAlerts();
+        () => {
+          fetchAlerts(true);
         }
       )
-      // Listen for community notifications
+      // Postgres changes on notifications table
       .on(
         'postgres_changes',
         {
@@ -321,17 +249,20 @@ export function useRadarAlerts({
           schema: 'public',
           table: 'notifications',
         },
-        (payload) => {
-          const notif = payload.new as {
-            type: string;
-            alert_id: string | null;
-            is_community_broadcast?: boolean;
-          };
-
-          if (notif.is_community_broadcast || notif.type === 'sos_ack') {
-            // Community broadcast received or cancelled -> refresh radar
-            fetchAlerts();
-          }
+        () => {
+          fetchAlerts(true);
+        }
+      )
+      // Postgres changes on responders table
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'community_responders',
+        },
+        () => {
+          fetchAlerts(true);
         }
       )
       .subscribe();
@@ -341,7 +272,7 @@ export function useRadarAlerts({
     };
   }, [latitude, longitude, fetchAlerts]);
 
-  // ── Effect: fetch breadcrumbs when selected alert changes ─────────────────
+  // ── Effect 6: fetch breadcrumbs when selected alert changes ──────────────────
 
   useEffect(() => {
     if (!selectedAlertId) {
@@ -359,6 +290,6 @@ export function useRadarAlerts({
     setSelectedAlertId,
     breadcrumbs,
     breadcrumbsLoading,
-    refresh: fetchAlerts,
+    refresh: () => fetchAlerts(false),
   };
 }
