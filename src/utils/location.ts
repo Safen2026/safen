@@ -1,4 +1,30 @@
 import * as Location from 'expo-location';
+import { Linking, Platform } from 'react-native';
+
+/**
+ * Opens the device's native maps app (Google Maps on Android, Apple Maps on iOS)
+ * with a pin dropped at the given coordinates and an optional label.
+ */
+export async function openCoordinateInMaps(
+  latitude: number,
+  longitude: number,
+  label = 'Location',
+): Promise<void> {
+  const coords = `${latitude},${longitude}`;
+  const cleanLabel = label.replace(/[()]/g, '').trim() || 'Location';
+  const encodedLabel = encodeURIComponent(cleanLabel);
+  const url = Platform.OS === 'ios'
+    ? `maps://maps.apple.com/?q=${encodedLabel}&ll=${coords}`
+    : `geo:${coords}?q=${coords}(${encodedLabel})`;
+  const fallback = `https://maps.google.com/?q=${coords}`;
+
+  try {
+    const canOpen = await Linking.canOpenURL(url);
+    await Linking.openURL(canOpen ? url : fallback);
+  } catch {
+    await Linking.openURL(fallback).catch(() => {});
+  }
+}
 
 /**
  * Formats an Expo LocationGeocodedAddress into a human-readable, user-friendly string.

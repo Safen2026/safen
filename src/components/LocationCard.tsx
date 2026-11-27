@@ -2,14 +2,14 @@ import { customAlert } from '../utils/customAlert';
 import React, { useEffect, useState, useRef, useCallback } from 'react';
 import {
   View, Text, StyleSheet, TouchableOpacity,
-  Animated, Easing, Share, Linking, Platform, AppState, AppStateStatus
+  Animated, Easing, Share, AppState, AppStateStatus
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Location from 'expo-location';
 import { useTheme } from '../context/ThemeContext';
 import type { ThemeColors } from '../constants/Theme';
 
-import { formatAddress, getDistanceMeters } from '../utils/location';
+import { formatAddress, getDistanceMeters, openCoordinateInMaps } from '../utils/location';
 
 type LocationState = {
   address: string;
@@ -239,14 +239,7 @@ export const LocationCard = React.memo(() => {
 
   const handleOpenMaps = useCallback(async () => {
     if (!loc.latitude || !loc.longitude) return;
-    const coords = `${loc.latitude},${loc.longitude}`;
-    const label  = encodeURIComponent(loc.address);
-    const url = Platform.OS === 'ios'
-      ? `maps://maps.apple.com/?q=${label}&ll=${coords}`
-      : `geo:${coords}?q=${coords}(${label})`;
-    const fallback = `https://maps.google.com/?q=${coords}`;
-    const canOpen = await Linking.canOpenURL(url);
-    await Linking.openURL(canOpen ? url : fallback);
+    await openCoordinateInMaps(loc.latitude, loc.longitude, loc.address);
   }, [loc]);
 
   const { label: accLabel, color: accColor } = accuracyLabel(loc.accuracy);

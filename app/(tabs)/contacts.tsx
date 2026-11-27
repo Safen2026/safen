@@ -10,7 +10,10 @@ import type { ThemeColors } from '../../src/constants/Theme';
 import { supabase } from '../../src/lib/supabase';
 import { showToast } from '../../src/utils/toast';
 import { sendContactRequest } from '../../src/lib/notifications';
-import { contactEvents } from '../../src/lib/events';
+import { contactEvents, tripEvents, TripSharePayload } from '../../src/lib/events';
+import { useShareLiveTrip, TripShareContact } from '../../src/hooks/useShareLiveTrip';
+import { ShareTripModal } from '../../src/components/ShareTripModal';
+import { ActiveTripShareCard } from '../../src/components/ActiveTripShareCard';
 import { ContactDetailsModal, Contact } from '../../src/components/ContactDetailsModal';
 import { useContacts } from '../../src/hooks/useContacts';
 import { isValidPhone } from '../../src/utils/contactUtils';
@@ -37,6 +40,40 @@ export default function ContactsScreen() {
   const [selectedContact, setSelectedContact] = useState<Contact | null>(null);
   const [editingContact, setEditingContact] = useState<Contact | null>(null);
   const [initialForm, setInitialForm] = useState<FormData>(EMPTY_FORM);
+  const [shareTripContact, setShareTripContact] = useState<TripShareContact | null>(null);
+  const [showShareModal, setShowShareModal] = useState(false);
+
+  const {
+    session: shareSession,
+    remainingStr,
+    isActive: isShareActive,
+    isStarting: isShareStarting,
+    isEnding: isShareEnding,
+    startSharing,
+    stopSharing,
+    extendSharing,
+  } = useShareLiveTrip();
+
+  React.useEffect(() => {
+    return tripEvents.onShareTrip((payload: TripSharePayload) => {
+      setShareTripContact({
+        id: payload.contactId,
+        contactUserId: payload.contactUserId,
+        name: payload.contactName,
+        avatarUrl: payload.avatarUrl,
+      });
+      setShowShareModal(true);
+    });
+  }, []);
+
+  const handleShareClose = useCallback(() => setShowShareModal(false), []);
+  const handleShareStart = useCallback(async (durationMinutes: number) => {
+    if (!shareTripContact) return;
+    setShowShareModal(false);
+    await startSharing(shareTripContact.contactUserId, shareTripContact.name, durationMinutes);
+  }, [shareTripContact, startSharing]);
+  const handleStopSharing = useCallback(() => stopSharing(false), [stopSharing]);
+
   const [deleteModal, setDeleteModal] = useState<{ visible: boolean; contact: Contact | null }>({
     visible: false, contact: null,
   });
@@ -273,6 +310,18 @@ export default function ContactsScreen() {
         </TouchableOpacity>
       </View>
 
+      {isShareActive && shareSession && (
+        <View style={{ marginBottom: 12 }}>
+          <ActiveTripShareCard
+            contactName={shareSession.contactName}
+            remainingStr={remainingStr}
+            isEnding={isShareEnding}
+            onStopSharing={handleStopSharing}
+            onExtend={extendSharing}
+          />
+        </View>
+      )}
+
       {/* Legend */}
       {(activeTab === 'my_contacts' ? contacts : protectingContacts).length > 0 && (
         <View style={styles.legendRow}>
@@ -368,6 +417,13 @@ export default function ContactsScreen() {
         onClose={handleCloseDetails}
         onEdit={handleEditRequest}
         onDelete={handleDeleteDetailsRequest}
+      />
+      <ShareTripModal
+        visible={showShareModal}
+        contact={shareTripContact}
+        isStarting={isShareStarting}
+        onClose={handleShareClose}
+        onStart={handleShareStart}
       />
     </SafeAreaView>
   );

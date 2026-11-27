@@ -6,7 +6,6 @@ import { useTheme } from '../context/ThemeContext';
 import type { ThemeColors } from '../constants/Theme';
 import { sendPing } from '../lib/notifications';
 import { tripEvents } from '../lib/events';
-import { useRouter } from 'expo-router';
 
 export type Contact = {
   id: string;
@@ -32,7 +31,6 @@ export const ContactDetailsModal = ({ visible, contact, onClose, onEdit, onDelet
   const { colors } = useTheme();
   const styles = React.useMemo(() => getStyles(colors), [colors]);
   const [imageViewerVisible, setImageViewerVisible] = useState(false);
-  const router = useRouter();
 
   if (!contact) return null;
 
@@ -63,15 +61,13 @@ export const ContactDetailsModal = ({ visible, contact, onClose, onEdit, onDelet
       return;
     }
     onClose();
-    // Emit event → map tab listens and opens the ShareTripModal
+    // Emit event -> Network tab listens and opens ShareTripModal directly
     tripEvents.emitShareTrip({
       contactUserId: contact.contact_user_id,
       contactName: contact.name,
       contactId: contact.id,
       avatarUrl: contact.avatar_url,
     });
-    // Navigate to map tab so the user sees the sharing start
-    router.push('/(tabs)/map');
   };
 
   return (

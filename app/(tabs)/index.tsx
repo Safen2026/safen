@@ -11,7 +11,6 @@ import { SafeCheckInModal } from '../../src/components/SafeCheckInModal';
 import { SafetyNetworkRow } from '../../src/components/SafetyNetworkRow';
 import { QuickActions }     from '../../src/components/QuickActions';
 import { useSafeCheckIn }   from '../../src/hooks/useSafeCheckIn';
-import { AlertsBanner }          from '../../src/components/AlertsBanner';
 import { ProtectionStatusCard }  from '../../src/components/ProtectionStatusCard';
 import { LocationCard }          from '../../src/components/LocationCard';
 import { PermissionWarningBanner } from '../../src/components/PermissionWarningBanner';
@@ -124,8 +123,6 @@ export default function HomeScreen() {
           </View>
         </TouchableOpacity>
 
-        {/* 6. Compact Security Alerts Banner */}
-        <AlertsBanner />
       </ScrollView>
 
       {/* Full-Screen Safe Check-In Modal */}

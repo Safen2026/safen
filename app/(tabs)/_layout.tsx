@@ -38,11 +38,11 @@ export default function TabLayout() {
       />
 
       <Tabs.Screen
-        name="map"
+        name="updates"
         options={{
-          title: 'Map',
+          title: 'Updates',
           tabBarIcon: ({ color, size }) => (
-            <Ionicons name="map-outline" size={size} color={color} />
+            <Ionicons name="newspaper-outline" size={size} color={color} />
           ),
         }}
       />

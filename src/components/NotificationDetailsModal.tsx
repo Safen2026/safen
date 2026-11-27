@@ -9,10 +9,10 @@ import { useTheme } from '../context/ThemeContext';
 import type { ThemeColors } from '../constants/Theme';
 import { AppNotification } from '../hooks/useNotifications';
 import { supabase } from '../lib/supabase';
-import { router } from 'expo-router';
 import { notifyContactRequestResult, sendPingAck } from '../lib/notifications';
 import { Shadows } from '../constants/Theme';
 import { getMediaType } from '../utils/mediaUtils';
+import { openCoordinateInMaps } from '../utils/location';
 
 interface NotificationDetailsModalProps {
   visible: boolean;
@@ -221,21 +221,38 @@ const NotificationDetailsModalComponent = ({
   const handleViewMap = useCallback(() => {
     const lat = details?.latitude ?? notification?.latitude;
     const lng = details?.longitude ?? notification?.longitude;
-    const senderName = notification?.sender_name;
+    const sender = notification?.sender_name?.trim();
     if (lat && lng) {
+      let label = sender ? `${sender}'s Location` : 'Emergency Location';
+      if (notification?.type === 'sos') {
+        label = sender ? `${sender}'s SOS` : 'SOS Emergency';
+      } else if (notification?.type === 'medical') {
+        label = sender ? `${sender}'s Medical Emergency` : 'Medical Emergency';
+      } else if (notification?.type === 'fire') {
+        label = sender ? `${sender}'s Fire Emergency` : 'Fire Emergency';
+      } else if (notification?.type === 'police') {
+        label = sender ? `${sender}'s Security Alert` : 'Security Alert';
+      } else if (notification?.type === 'check_in_missed') {
+        label = sender ? `${sender} Missed Check-In` : 'Missed Check-In';
+      } else if (notification?.type === 'report') {
+        label = notification?.title?.trim() || (sender ? `${sender}'s Location` : 'Safety Report');
+      }
+
       onClose();
-      const params = new URLSearchParams();
-      params.append('lat', lat.toString());
-      params.append('lng', lng.toString());
-      if (senderName) params.append('senderName', senderName);
-      if (notification?.alert_id) params.append('alertId', notification.alert_id);
-      if (notification?.type) params.append('alertType', notification.type);
-      if (notification?.title) params.append('alertTitle', notification.title);
-      router.push(`/map?${params.toString()}`);
+      void openCoordinateInMaps(lat, lng, label);
     } else {
       customAlert('Location Unavailable', 'No coordinates were attached to this alert.');
     }
-  }, [details?.latitude, details?.longitude, notification?.latitude, notification?.longitude, notification?.sender_name, onClose]);
+  }, [
+    details?.latitude,
+    details?.longitude,
+    notification?.latitude,
+    notification?.longitude,
+    notification?.sender_name,
+    notification?.type,
+    notification?.title,
+    onClose,
+  ]);
 
   const handleAcknowledgePing = useCallback(async () => {
     if (!notification || !notification.sender_id) return;

@@ -17,6 +17,7 @@ import { timeAgo } from '../../src/utils/dateUtils';
 import { StatusBadge } from '../../src/components/history/StatusBadge';
 import { MediaList } from '../../src/components/history/MediaList';
 import { SnapshotList } from '../../src/components/history/SnapshotList';
+import { openCoordinateInMaps } from '../../src/utils/location';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -170,14 +171,14 @@ export default function HistoryDetailScreen() {
 
   // ── Handlers ────────────────────────────────────────────────────────────────
 
-  // Reuses the same map navigation pattern as NotificationDetailsModal.handleViewMap
+  // Opens the event coordinates directly in Google Maps / Apple Maps.
   const handleViewOnMap = useCallback(() => {
     if (!data?.latitude || !data?.longitude) {
       customAlert('Location Unavailable', 'No coordinates were captured for this event.');
       return;
     }
-    router.push(`/(tabs)/map?lat=${data.latitude}&lng=${data.longitude}`);
-  }, [data?.latitude, data?.longitude]);
+    void openCoordinateInMaps(data.latitude, data.longitude, meta.label);
+  }, [data?.latitude, data?.longitude, meta.label]);
 
   // SECURITY: Validates URL scheme before opening — mirrors NotificationDetailsModal.handleOpenMedia
   const handleOpenMedia = useCallback(async (url: string) => {
