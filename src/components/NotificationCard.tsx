@@ -86,6 +86,7 @@ const NotificationCardComponent = ({
   // cancellation confirmations (which share the 'sos_ack' type or carry a ✅ prefix).
   const isCancelled = n.title.startsWith('✅');
   const isSos = n.type === 'sos' && !isCancelled && !n.is_community_broadcast;
+  const isCommunitySos = n.is_community_broadcast && !!n.alert_id;
   // Hide the SOS response buttons if the alert is older than 5 hours
   const isOld = useMemo(
     () => (Date.now() - new Date(n.created_at).getTime()) > 5 * 60 * 60 * 1000,
@@ -247,7 +248,7 @@ const NotificationCardComponent = ({
         </View>
       )}
 
-      {!isRequest && !n.is_community_broadcast && (
+      {!isRequest && !isCommunitySos && (
         <TouchableOpacity 
           style={styles.viewDetailsBtn} 
           onPress={handleSelect} 
@@ -260,7 +261,7 @@ const NotificationCardComponent = ({
         </TouchableOpacity>
       )}
 
-      {n.is_community_broadcast && (
+      {isCommunitySos && (
         <TouchableOpacity
           style={[styles.communityRespondBtn, { backgroundColor: meta.color }]}
           onPress={handleSelect}

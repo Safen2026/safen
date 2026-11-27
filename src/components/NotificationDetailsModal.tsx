@@ -26,6 +26,7 @@ type AlertDetails = {
   longitude?: number | null;
   description?: string | null;
   media_paths?: string[] | null;
+  reporterName?: string | null;
 };
 
 // ─── Sub-Components (DRY & Reusability) ───────────────────────────────────────
@@ -130,14 +131,12 @@ const NotificationDetailsModalComponent = ({
       let fetched: AlertDetails | null = null;
 
       if (notif.type === 'report' && notif.report_id) {
-        const { data, error } = await supabase
-          .from('reports')
-          .select('latitude, longitude, address, description, media_paths')
-          .eq('id', notif.report_id)
-          .limit(1);
+        const { data, error } = await supabase.rpc('get_community_report_details', {
+          p_report_id: notif.report_id,
+        });
         if (error) console.warn('[Modal] report fetch error:', error.message);
-        if (data && data.length > 0) {
-          const row = data[0];
+        const row = Array.isArray(data) ? data[0] : data;
+        if (row) {
           fetched = {
             latitude: row.latitude,
             longitude: row.longitude,
@@ -145,6 +144,7 @@ const NotificationDetailsModalComponent = ({
               ? `${row.address}${row.description ? '\n' + row.description : ''}`
               : row.description,
             media_paths: row.media_paths,
+            reporterName: row.reporter_name ?? null,
           };
         }
       } else if (notif.alert_id) {
@@ -181,7 +181,7 @@ const NotificationDetailsModalComponent = ({
       notification.type === 'medical' ||
       notification.type === 'police' ||
       notification.type === 'fire' ||
-      notification.type === 'report';
+      (notification.type === 'report' && !!notification.report_id);
     if (needsFetch) {
       doFetch(notification, false);
     }
@@ -317,7 +317,17 @@ const NotificationDetailsModalComponent = ({
           {/* Header */}
           <View style={styles.header}>
             <Text style={styles.title}>
-              {isContactAdded ? 'Contact Request' : isPing ? 'Check-in Ping' : isPingAck ? 'Ping Acknowledged' : 'Emergency Details'}
+              {isContactAdded
+                  ? 'Contact Request'
+                  : isPing
+                    ? 'Check-in Ping'
+                    : isPingAck
+                      ? 'Ping Acknowledged'
+                      : notification.type === 'report'
+                        ? (notification.report_id
+                            ? (notification.is_community_broadcast ? 'Community Report' : 'Safety Report')
+                            : 'Live Location')
+                        : 'Emergency Details'}
             </Text>
             <TouchableOpacity onPress={onClose} style={styles.closeBtn} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }} accessibilityRole="button" accessibilityLabel="Close modal">
               <Ionicons name="close" size={24} color={colors.text.secondary} />
@@ -331,7 +341,7 @@ const NotificationDetailsModalComponent = ({
                 <Ionicons name="person" size={24} color={colors.white} />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={styles.senderName} numberOfLines={1}>{notification.sender_name || 'Someone'}</Text>
+                <Text style={styles.senderName} numberOfLines={1}>{details?.reporterName ?? notification.sender_name ?? 'Someone'}</Text>
                 <Text style={styles.notificationTime}>{new Date(notification.created_at).toLocaleString()}</Text>
               </View>
             </View>
@@ -400,8 +410,12 @@ const NotificationDetailsModalComponent = ({
             )}
 
             {/* Report media */}
-            {notification.type === 'report' && !loading && images.length > 0 && (
-              <SnapshotList images={images} label="📎 Attached Media" onExpand={setExpandedImage} styles={styles} />
+            {notification.type === 'report' && !loading && (videos.length > 0 || audios.length > 0 || images.length > 0) && (
+              <View style={styles.evidenceSection}>
+                <MediaList items={videos} label={`📹 Video (${videos.length})`} clipName="Video Clip" icon="videocam" color="#2563EB" onOpen={handleOpenMedia} styles={styles} />
+                <MediaList items={audios} label={`🎙️ Audio (${audios.length} clip${audios.length > 1 ? 's' : ''})`} clipName="Audio Clip" icon="mic" color="#EA580C" onOpen={handleOpenMedia} styles={styles} />
+                <SnapshotList images={images} label="📎 Attached Photos" onExpand={setExpandedImage} styles={styles} />
+              </View>
             )}
 
             {/* Actions */}

@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { resolveAreaFromCoords, syncProfileArea } from '../utils/areaResolver';
 
 export type NotifyType =
   | 'sos' | 'medical' | 'police' | 'fire' | 'report'
@@ -235,6 +236,47 @@ export async function notifyCommunityNearby(params: {
  * Sends a cancellation notification to emergency contacts (and nearby community if broadcast)
  * when the SOS owner cancels or resolves their alert.
  */
+/**
+ * Broadcasts a submitted safety report to nearby community members in the same LGA
+ * via the server-side `broadcast_community_report` RPC.
+ * Redacts reporter identity (`sender_id` NULL if anonymous, first name otherwise),
+ * coarsens coordinates, rate-limits fan-out, and excludes emergency contacts.
+ */
+export async function broadcastCommunityReport(params: {
+  reportId: string;
+  latitude?: number | null;
+  longitude?: number | null;
+}): Promise<number> {
+  try {
+    const { data: { session } } = await supabase.auth.getSession();
+    const user = session?.user;
+    if (!user) return 0;
+
+    let lgaCode: string | null = null;
+    if (params.latitude != null && params.longitude != null) {
+      const resolved = await resolveAreaFromCoords(params.latitude, params.longitude);
+      lgaCode = resolved.lgaCode;
+      if (resolved.stateCode) {
+        void syncProfileArea(user.id, resolved.stateCode, resolved.lgaCode);
+      }
+    }
+
+    const { data, error } = await supabase.rpc('broadcast_community_report', {
+      p_report_id: params.reportId,
+      p_lga_code: lgaCode,
+    });
+
+    if (error) {
+      console.warn('[broadcastCommunityReport] RPC error:', error.message);
+      return 0;
+    }
+    return typeof data === 'number' ? data : 0;
+  } catch (err) {
+    console.warn('[broadcastCommunityReport] error:', err);
+    return 0;
+  }
+}
+
 export async function notifySosCancelled(params: {
   alertId: string;
   hadCommunityBroadcast?: boolean;

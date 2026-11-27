@@ -249,7 +249,7 @@ export default function SettingsScreen() {
             <View style={styles.divider} />
             <SettingsRow
               icon="radio-outline"
-              title="Default SOS Audience"
+              title="Default Broadcast Audience"
               subtitle={
                 <View style={styles.scopeSubtitleRow}>
                   <Ionicons
@@ -258,7 +258,7 @@ export default function SettingsScreen() {
                     color={SCOPE_OPTIONS[broadcastScope].accentColor}
                   />
                   <Text style={[styles.scopeSubtitleText, { color: SCOPE_OPTIONS[broadcastScope].accentColor }]}>
-                    {SCOPE_OPTIONS[broadcastScope].title}
+                    {SCOPE_OPTIONS[broadcastScope].title} • SOS & Reports
                   </Text>
                 </View>
               }

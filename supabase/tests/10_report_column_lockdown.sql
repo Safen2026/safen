@@ -68,6 +68,8 @@ begin
     'missing-person reports can no longer be submitted: last_seen_at lost its INSERT grant';
   assert has_column_privilege('authenticated', 'public.reports', 'police_reference', 'INSERT'),
     'missing-person reports can no longer be submitted: police_reference lost its INSERT grant';
+  assert has_column_privilege('authenticated', 'public.reports', 'broadcast_scope', 'INSERT'),
+    'reports can no longer be submitted: broadcast_scope lost its INSERT grant';
 
   -- Reading is untouched: history.tsx and the notification modal both select.
   assert has_table_privilege('authenticated', 'public.reports', 'SELECT'),

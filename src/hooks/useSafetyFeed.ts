@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import * as Location from 'expo-location';
-import { matchLga, matchState } from '../lib/area';
+import { resolveAreaFromCoords, syncProfileArea } from '../utils/areaResolver';
 import { fetchAreaFeed, type AreaRef, type FeedRow } from '../lib/feed';
 import { supabase } from '../lib/supabase';
 
@@ -41,47 +41,21 @@ export function useSafetyFeed(limit = 20) {
       area.current.lat = pos.coords.latitude;
       area.current.lng = pos.coords.longitude;
 
-      const [place] = await Location.reverseGeocodeAsync({
-        latitude : pos.coords.latitude,
-        longitude: pos.coords.longitude,
-      });
-      if (!place) { national('no geocode result'); return; }
-
-      // Match in JS rather than with ilike: geocoder names vary ("Lagos State",
-      // "Abuja", "FCT") and need the same normalisation the server uses.
-      const { data: states, error: statesErr } = await supabase
-        .from('ng_states').select('code, name');
-      if (statesErr || !states) { national('state list', statesErr); return; }
-
-      // Some geocoders leave region empty but put the state in city
-      // (e.g. "Lagos", "Abuja"), so try that before giving up.
-      const stateCode = matchState(place.region, states) ?? matchState(place.city, states);
-      if (!stateCode) { national('unmatched region', { region: place.region, city: place.city }); return; }
-
-      area.current.stateCode = stateCode;
-      setNational(false);
-
-      area.current.lgaCode = null;
-      if (place.subregion) {
-        const { data: lgas } = await supabase
-          .from('ng_lgas').select('code, name').eq('state_code', stateCode);
-        area.current.lgaCode = matchLga(place.subregion, lgas ?? []);
-        if (!area.current.lgaCode) {
-          console.warn('[feed] unmatched LGA', { state: stateCode, subregion: place.subregion });
-        }
+      const resolved = await resolveAreaFromCoords(pos.coords.latitude, pos.coords.longitude);
+      if (!resolved.stateCode) {
+        national(resolved.reason ?? 'unmatched region');
+        return;
       }
+
+      area.current.stateCode = resolved.stateCode;
+      area.current.lgaCode = resolved.lgaCode;
+      setNational(false);
 
       // Persist the area so the push notifier knows who is in this LGA.
       // getSession(), never getUser() — this project has been bitten by that.
       const { data: { session } } = await supabase.auth.getSession();
       if (session?.user?.id) {
-        void supabase.from('profiles').update({
-          last_state_code: area.current.stateCode,
-          last_lga_code  : area.current.lgaCode,
-          area_updated_at: new Date().toISOString(),
-        }).eq('id', session.user.id).then(({ error: upErr }) => {
-          if (upErr) console.warn('[feed] could not save area to profile', upErr);
-        });
+        void syncProfileArea(session.user.id, area.current.stateCode, area.current.lgaCode);
       }
     } catch (e) {
       // Any geo failure degrades to the national feed rather than an error state.

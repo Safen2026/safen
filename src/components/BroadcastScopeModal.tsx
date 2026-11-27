@@ -13,7 +13,9 @@ import { useTheme } from '../context/ThemeContext';
 import { useHaptics } from '../context/HapticsContext';
 import {
   BroadcastScope,
+  BroadcastScopeContext,
   SCOPE_OPTIONS,
+  getScopeModalCopy,
 } from '../utils/broadcastScope';
 import type { ThemeColors } from '../constants/Theme';
 
@@ -22,7 +24,7 @@ interface BroadcastScopeModalProps {
   currentScope: BroadcastScope;
   onSelect: (scope: BroadcastScope) => void;
   onClose: () => void;
-  source?: 'home' | 'settings';
+  source?: BroadcastScopeContext;
 }
 
 const BROADCAST_SCOPES: readonly BroadcastScope[] = ['both', 'contacts_only'] as const;
@@ -38,6 +40,7 @@ export const BroadcastScopeModal = React.memo(({
   const styles = React.useMemo(() => getStyles(colors), [colors]);
   const insets = useSafeAreaInsets();
   const { triggerHaptic } = useHaptics();
+  const modalCopy = getScopeModalCopy(source);
 
   const handleSelect = useCallback((scope: BroadcastScope) => {
     triggerHaptic();
@@ -62,9 +65,9 @@ export const BroadcastScopeModal = React.memo(({
               <View style={styles.iconCircle}>
                 <Ionicons name="radio-outline" size={22} color={colors.primary} />
               </View>
-              <View>
-                <Text style={styles.title}>Emergency Broadcast Scope</Text>
-                <Text style={styles.subtitle}>Choose who receives your SOS alerts</Text>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.title}>{modalCopy.title}</Text>
+                <Text style={styles.subtitle}>{modalCopy.subtitle}</Text>
               </View>
             </View>
             <TouchableOpacity
@@ -126,7 +129,7 @@ export const BroadcastScopeModal = React.memo(({
                   </View>
 
                   <Text style={styles.optionDesc}>
-                    {meta.description}
+                    {modalCopy.descriptions[scopeKey]}
                   </Text>
                 </TouchableOpacity>
               );
@@ -134,11 +137,11 @@ export const BroadcastScopeModal = React.memo(({
           </View>
 
           {/* Note / Info — only shown when managing defaults from Settings */}
-          {source === 'settings' && (
+          {modalCopy.footerNote && (
             <View style={styles.footerNote}>
               <Ionicons name="information-circle-outline" size={16} color={colors.text.secondary} />
               <Text style={styles.footerNoteText}>
-                You can quickly switch your audience at any time directly below the SOS button before triggering.
+                {modalCopy.footerNote}
               </Text>
             </View>
           )}

@@ -7,6 +7,8 @@ import { showToast } from '../../src/utils/toast';
 import { useReport } from '../../src/hooks/useReport';
 import { useReportMedia } from '../../src/hooks/useReportMedia';
 import { useReportLocation } from '../../src/hooks/useReportLocation';
+import { useAlertContext } from '../../src/context/AlertContext';
+import type { BroadcastScope } from '../../src/utils/broadcastScope';
 
 // Components
 import { ReportHeader } from '../../src/components/report/ReportHeader';
@@ -29,6 +31,21 @@ export default function ReportScreen() {
   const [policeReference, setPoliceReference] = useState('');
 
   // Hooks
+  const { broadcastScope: defaultScope } = useAlertContext();
+  const [reportScope, setReportScope] = useState<BroadcastScope>(defaultScope);
+  const [hasCustomScope, setHasCustomScope] = useState(false);
+
+  React.useEffect(() => {
+    if (!hasCustomScope) {
+      setReportScope(defaultScope);
+    }
+  }, [defaultScope, hasCustomScope]);
+
+  const handleSelectScope = useCallback((scope: BroadcastScope) => {
+    setReportScope(scope);
+    setHasCustomScope(true);
+  }, []);
+
   const { loading, submitReport } = useReport();
   
   const {
@@ -95,6 +112,7 @@ export default function ReportScreen() {
       address: address,
       details: combinedDetails,
       isAnonymous,
+      broadcastScope: reportScope,
       media: mediaFiles,
       latitude: location?.coords.latitude,
       longitude: location?.coords.longitude,
@@ -132,18 +150,20 @@ export default function ReportScreen() {
       default:
         showError('Error', 'Failed to submit report. Please try again.');
     }
-  }, [selectedType, locationDetails, detailsText, address, isAnonymous, mediaFiles, location, lastSeenAt, policeReference, submitReport, showError]);
+  }, [selectedType, locationDetails, detailsText, address, isAnonymous, reportScope, mediaFiles, location, lastSeenAt, policeReference, submitReport, showError]);
 
   const handleCloseSuccess = useCallback(() => {
     setStep(1);
     setDetailsText('');
     setIsAnonymous(false);
+    setHasCustomScope(false);
+    setReportScope(defaultScope);
     setSelectedType('security');
     clearMedia();
     clearLocation();
     setLastSeenAt(null);
     setPoliceReference('');
-  }, [clearMedia, clearLocation]);
+  }, [clearMedia, clearLocation, defaultScope]);
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
@@ -192,6 +212,8 @@ export default function ReportScreen() {
             setDetailsText={setDetailsText}
             isAnonymous={isAnonymous}
             setIsAnonymous={setIsAnonymous}
+            broadcastScope={reportScope}
+            onSelectScope={handleSelectScope}
             selectedType={selectedType}
             lastSeenAt={lastSeenAt}
             setLastSeenAt={setLastSeenAt}

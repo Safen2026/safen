@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import Constants, { ExecutionEnvironment } from 'expo-constants';
 import { supabase } from '../lib/supabase';
-import { notifyEmergencyContacts } from '../lib/notifications';
+import { notifyEmergencyContacts, broadcastCommunityReport } from '../lib/notifications';
 import { uploadToCloudinary } from '../lib/cloudinary';
 import { checkReportQuality } from '../lib/reportQuality';
+import type { BroadcastScope } from '../utils/broadcastScope';
 
 // Lazy-loaded to match useNotifications / usePushNotifications / useSafeCheckIn.
 // A static `import * as Notifications from 'expo-notifications'` throws on load
@@ -24,6 +25,7 @@ export type ReportPayload = {
   address: string;
   details: string;
   isAnonymous: boolean;
+  broadcastScope?: BroadcastScope;
   media?: string[];
   latitude?: number | null;
   longitude?: number | null;
@@ -103,6 +105,8 @@ export function useReport() {
         }
       }
 
+      const effectiveScope: BroadcastScope = payload.broadcastScope ?? 'both';
+
       // 2. Insert report row with quality token and media_paths included
       const insertPayload = {
         user_id: user.id,
@@ -110,6 +114,7 @@ export function useReport() {
         description: payload.details || null,
         address: payload.address || null,
         is_anonymous: payload.isAnonymous,
+        broadcast_scope: effectiveScope,
         latitude: payload.latitude ?? null,
         longitude: payload.longitude ?? null,
         media_paths: uploadedUrls.length > 0 ? uploadedUrls : null,
@@ -140,7 +145,7 @@ export function useReport() {
 
       setLoading(false);
 
-      // 3. Let emergency contacts know
+      // 3. Let emergency contacts know (both scopes include contacts)
       notifyEmergencyContacts({
         type: 'report',
         reportId: report.id,
@@ -148,6 +153,15 @@ export function useReport() {
         longitude: payload.longitude ?? null,
         detailsSnippet: payload.details ? payload.details.slice(0, 120) : null,
       });
+
+      // 4. Broadcast redacted report to nearby community if scope includes community
+      if (effectiveScope === 'both') {
+        void broadcastCommunityReport({
+          reportId: report.id,
+          latitude: payload.latitude ?? null,
+          longitude: payload.longitude ?? null,
+        });
+      }
 
       // 4. Notify if any media failed to attach
       if (payload.media && payload.media.length > 0) {

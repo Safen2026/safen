@@ -6,6 +6,8 @@ import type { ThemeColors } from '../../constants/Theme';
 import { SwipeButton } from '../SwipeButton';
 import { Shadows } from '../../constants/Theme';
 import type { IncidentType } from './IncidentTypeSelection';
+import { BroadcastScopeModal } from '../BroadcastScopeModal';
+import { BroadcastScope, SCOPE_OPTIONS } from '../../utils/broadcastScope';
 
 interface EvidenceCollectionProps {
   mediaFiles: string[];
@@ -13,6 +15,8 @@ interface EvidenceCollectionProps {
   setDetailsText: (text: string) => void;
   isAnonymous: boolean;
   setIsAnonymous: (val: boolean) => void;
+  broadcastScope: BroadcastScope;
+  onSelectScope: (scope: BroadcastScope) => void;
   selectedType: IncidentType | null;
   lastSeenAt: Date | null;
   setLastSeenAt: (d: Date | null) => void;
@@ -35,6 +39,8 @@ export const EvidenceCollection = React.memo(function EvidenceCollection({
   setDetailsText,
   isAnonymous,
   setIsAnonymous,
+  broadcastScope,
+  onSelectScope,
   selectedType,
   lastSeenAt,
   setLastSeenAt,
@@ -57,8 +63,12 @@ export const EvidenceCollection = React.memo(function EvidenceCollection({
   // mode="datetime" is iOS-only; using it on Android causes a blank screen
   // with no dismiss path because the native Android dialog doesn't support it.
   const [pickerStep, setPickerStep] = React.useState<'closed' | 'date' | 'time'>('closed');
+  const [scopeModalVisible, setScopeModalVisible] = React.useState(false);
   // Holds the date portion while we wait for the time step.
   const pendingDateRef = React.useRef<Date | null>(null);
+
+  const openScopeModal = React.useCallback(() => setScopeModalVisible(true), []);
+  const closeScopeModal = React.useCallback(() => setScopeModalVisible(false), []);
 
   const openDatePicker = React.useCallback(() => {
     pendingDateRef.current = null;
@@ -268,6 +278,29 @@ export const EvidenceCollection = React.memo(function EvidenceCollection({
           </View>
         )}
 
+        <TouchableOpacity
+          style={[styles.anonymousCard, { marginBottom: 12 }]}
+          onPress={openScopeModal}
+          activeOpacity={0.75}
+          accessibilityRole="button"
+          accessibilityLabel={`Report audience is ${SCOPE_OPTIONS[broadcastScope].title}. Tap to change.`}
+        >
+          <View style={styles.anonymousTextContainer}>
+            <Text style={styles.anonymousTitle}>Report Audience</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 }}>
+              <Ionicons
+                name={SCOPE_OPTIONS[broadcastScope].icon}
+                size={15}
+                color={SCOPE_OPTIONS[broadcastScope].accentColor}
+              />
+              <Text style={[styles.anonymousSubtitle, { color: SCOPE_OPTIONS[broadcastScope].accentColor, fontWeight: '600' }]}>
+                {SCOPE_OPTIONS[broadcastScope].title}
+              </Text>
+            </View>
+          </View>
+          <Ionicons name="chevron-forward" size={18} color={colors.text.secondary} />
+        </TouchableOpacity>
+
         <View style={styles.anonymousCard}>
           <View style={styles.anonymousTextContainer}>
             <Text style={styles.anonymousTitle}>Report Anonymously</Text>
@@ -283,6 +316,14 @@ export const EvidenceCollection = React.memo(function EvidenceCollection({
             accessibilityState={{ checked: isAnonymous }}
           />
         </View>
+
+        <BroadcastScopeModal
+          visible={scopeModalVisible}
+          currentScope={broadcastScope}
+          onSelect={onSelectScope}
+          onClose={closeScopeModal}
+          source="report"
+        />
 
         <View style={{ marginTop: 32 }}>
           <SwipeButton onComplete={onSubmit} loading={loading} />
