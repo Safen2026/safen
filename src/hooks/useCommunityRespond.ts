@@ -1,5 +1,4 @@
 import { useState, useCallback, useMemo, useRef, useEffect } from 'react';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../lib/supabase';
 import { getMediaType } from '../utils/mediaUtils';
 
@@ -18,10 +17,9 @@ export type ResponderStatus = 'on_the_way' | 'arrived' | 'cancelled';
  * Details returned by get_community_alert_details().
  *
  * Phase 1 (pre-respond):  firstName is set; all other sensitive fields are null.
- * Phase 2 (post-respond): fullName, latitude, longitude, description, audioUrl are populated.
+ * Phase 2 (post-respond): fullName, latitude, longitude, description, audioUrls are populated.
  *
- * `isResponder` is the single source of truth — derived from the server, never
- * inferred from local state.
+ * `isResponder` is the single source of truth — derived strictly from the server.
  */
 export type AlertDetails = {
   firstName:      string;
@@ -44,11 +42,11 @@ export type AlertDetails = {
  * Mirrors the DB function's return values exactly.
  */
 export type RespondResult =
-  | 'ok'             // registered successfully
+  | 'ok'                // registered successfully
   | 'already_responded' // was already registered (re-fetched successfully)
-  | 'alert_inactive' // alert was cancelled/resolved before the tap
-  | 'self_respond'   // caller is the alert owner — not permitted
-  | 'error';         // unexpected error
+  | 'alert_inactive'    // alert was cancelled/resolved before the tap
+  | 'self_respond'      // caller is the alert owner — not permitted
+  | 'error';            // unexpected error
 
 // ── Hook ──────────────────────────────────────────────────────────────────────
 
@@ -88,7 +86,7 @@ export function useCommunityRespond() {
       return null;
     }
 
-    // If an earlier background poll is currently in-flight, wait for it to finish
+    // If an earlier foreground fetch is currently in-flight, wait for it to finish
     if (inFlightPromiseRef.current) {
       try {
         await inFlightPromiseRef.current;
@@ -103,9 +101,6 @@ export function useCommunityRespond() {
         setError(null);
       }
       try {
-        const isLocallyResponded = (await AsyncStorage.getItem(`@safen_responded_${alertId}`).catch(() => null)) === 'true';
-
-        // 1. Attempt server RPC
         const { data, error: rpcErr } = await supabase.rpc('get_community_alert_details', {
           p_alert_id: alertId,
         });
@@ -115,23 +110,24 @@ export function useCommunityRespond() {
           if (row) {
             let lat = typeof row.latitude === 'number' ? row.latitude : null;
             let lng = typeof row.longitude === 'number' ? row.longitude : null;
-            const isResp = Boolean(row.is_responder) || isLocallyResponded;
+            const isResp = Boolean(row.is_responder);
             const rpcAudio = typeof row.audio_url === 'string' && row.audio_url.trim() ? row.audio_url.trim() : null;
 
-            // Coordinate hydration: if coordinates are null, reliably hydrate from notifications
-            // or the latest breadcrumb in locations (applies to both Phase 1 & Phase 2)
+            // Coordinate hydration: if alert row lacks coords, hydrate from
+            // the user's own notification row (or breadcrumb if responder)
             if (lat == null || lng == null) {
               const { data: notif } = await supabase
                 .from('notifications')
                 .select('latitude, longitude')
                 .eq('alert_id', alertId)
+                .order('created_at', { ascending: false })
+                .limit(1)
                 .maybeSingle();
 
               if (notif?.latitude != null && notif?.longitude != null) {
                 lat = notif.latitude;
                 lng = notif.longitude;
-              } else {
-                // Secondary fallback: latest location breadcrumb
+              } else if (isResp) {
                 const { data: loc } = await supabase
                   .from('locations')
                   .select('latitude, longitude')
@@ -146,20 +142,25 @@ export function useCommunityRespond() {
               }
             }
 
-            // Audio hydration for Phase 2 responders:
-            // Collect ALL audio chunk URLs from media_paths, ordered chronologically.
+            // Prefer server-returned audio_urls array; fall back cleanly if unavailable
             let audioUrls: string[] = [];
             if (isResp) {
-              const { data: alertMedia } = await supabase
-                .from('alerts')
-                .select('media_paths')
-                .eq('id', alertId)
-                .maybeSingle();
-
-              if (Array.isArray(alertMedia?.media_paths)) {
-                audioUrls = (alertMedia.media_paths as string[])
-                  .filter((p: string) => typeof p === 'string' && getMediaType(p) === 'audio')
+              if (Array.isArray(row.audio_urls)) {
+                audioUrls = (row.audio_urls as string[])
+                  .filter((p) => typeof p === 'string' && p.trim().length > 0)
                   .sort();
+              } else if (row.audio_urls === undefined) {
+                const { data: alertMedia } = await supabase
+                  .from('alerts')
+                  .select('media_paths')
+                  .eq('id', alertId)
+                  .maybeSingle();
+
+                if (Array.isArray(alertMedia?.media_paths)) {
+                  audioUrls = (alertMedia.media_paths as string[])
+                    .filter((p: string) => typeof p === 'string' && getMediaType(p) === 'audio')
+                    .sort();
+                }
               }
 
               if (audioUrls.length === 0 && rpcAudio) {
@@ -170,7 +171,7 @@ export function useCommunityRespond() {
             const latestAudio = audioUrls.length > 0 ? audioUrls[audioUrls.length - 1] : rpcAudio;
 
             const result: AlertDetails = {
-              firstName:      COALESCE_NAME(row.first_name),
+              firstName:      coerceName(row.first_name),
               fullName:       row.full_name   ?? null,
               latitude:       lat,
               longitude:      lng,
@@ -178,7 +179,7 @@ export function useCommunityRespond() {
               type:           (row.type   as AlertType)   ?? 'sos',
               status:         (row.status as AlertStatus) ?? 'active',
               isResponder:    isResp,
-              responderCount: Number(row.responder_count ?? (isLocallyResponded ? 1 : 0)),
+              responderCount: Number(row.responder_count ?? 0),
               audioUrls:      isResp ? audioUrls : [],
               audioUrl:       isResp ? latestAudio : null,
             };
@@ -190,58 +191,8 @@ export function useCommunityRespond() {
           }
         }
 
-        // 2. Fallback: query notifications and alerts tables directly if RPC is unavailable
-        const [notifRes, alertRes] = await Promise.all([
-          supabase.from('notifications').select('*').eq('alert_id', alertId).maybeSingle(),
-          supabase.from('alerts').select('id, type, status, description, latitude, longitude, media_paths, user_id').eq('id', alertId).maybeSingle(),
-        ]);
-
-        const notif = notifRes.data;
-        const alertRow = alertRes.data;
-
-        if (alertRow || notif) {
-          const isResp = isLocallyResponded;
-          const firstName = COALESCE_NAME(notif?.sender_name?.split(' ')[0]);
-
-          const lat = isResp
-            ? (alertRow?.latitude ?? notif?.latitude ?? null)
-            : (notif?.latitude ?? (alertRow?.latitude != null ? Math.round(alertRow.latitude * 1000) / 1000 : null));
-
-          const lng = isResp
-            ? (alertRow?.longitude ?? notif?.longitude ?? null)
-            : (notif?.longitude ?? (alertRow?.longitude != null ? Math.round(alertRow.longitude * 1000) / 1000 : null));
-
-          let audioUrls: string[] = [];
-          if (isResp && Array.isArray(alertRow?.media_paths)) {
-            audioUrls = (alertRow.media_paths as string[])
-              .filter((p: string) => typeof p === 'string' && getMediaType(p) === 'audio')
-              .sort();
-          }
-
-          const latestAudio = audioUrls.length > 0 ? audioUrls[audioUrls.length - 1] : null;
-
-          const result: AlertDetails = {
-            firstName,
-            fullName: isResp ? (notif?.sender_name ?? 'Community Member') : null,
-            latitude: lat,
-            longitude: lng,
-            description: isResp ? (alertRow?.description ?? null) : null,
-            type: (alertRow?.type as AlertType) ?? (notif?.type as AlertType) ?? 'sos',
-            status: (alertRow?.status as AlertStatus) ?? 'active',
-            isResponder: isResp,
-            responderCount: isResp ? 1 : 0,
-            audioUrls: isResp ? audioUrls : [],
-            audioUrl: isResp ? latestAudio : null,
-          };
-
-          if (mountedRef.current) {
-            setDetails(result);
-          }
-          return result;
-        }
-
         if (mountedRef.current && !options?.silent) {
-          setError('This alert could not be found or has been removed.');
+          setError('This alert could not be found or is no longer accessible.');
         }
         return null;
       } catch (err) {
@@ -265,7 +216,7 @@ export function useCommunityRespond() {
 
   /**
    * Register the current user as a confirmed community responder for this alert.
-   * Emits a real-time event to sos_events so the alert owner sees the responder on their feed.
+   * Server RPC atomically registers the responder and emits the `sos_events` row.
    */
   const respond = useCallback(async (alertId: string): Promise<RespondResult> => {
     if (!alertId) return 'error';
@@ -274,84 +225,26 @@ export function useCommunityRespond() {
       setError(null);
     }
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      const userId = session?.user?.id;
-
-      // Helper to post to sos_events so the victim sees who is responding
-      const notifyVictimOfResponse = async () => {
-        if (!userId) return;
-        try {
-          const { data: profile } = await supabase
-            .from('profiles')
-            .select('full_name')
-            .eq('id', userId)
-            .maybeSingle();
-          const responderName = profile?.full_name?.trim() || 'A community member';
-
-          await supabase.from('sos_events').insert({
-            alert_id: alertId,
-            event_type: 'responding',
-            message: `${responderName} is responding and on the way to help.`,
-            actor_id: userId,
-          });
-        } catch {
-          // Non-critical: feed update fails gracefully without breaking the respond flow
-        }
-      };
-
       const { data: rpcResult, error: rpcErr } = await supabase.rpc(
         'respond_to_community_alert',
         { p_alert_id: alertId },
       );
 
-      if (!rpcErr && rpcResult) {
-        const result = rpcResult as RespondResult;
-        if (result === 'alert_inactive' || result === 'self_respond') {
-          return result;
+      if (rpcErr || !rpcResult) {
+        if (rpcErr) {
+          console.warn('[useCommunityRespond] respond RPC failed:', rpcErr.message);
         }
-        if (result === 'ok' || result === 'already_responded') {
-          await AsyncStorage.setItem(`@safen_responded_${alertId}`, 'true').catch(() => null);
-          await notifyVictimOfResponse();
-          await fetchDetails(alertId);
-          return result;
-        }
+        return 'error';
       }
 
-      // Resilient Fallback: if server RPC is not installed or network timed out
-      if (!session?.user) return 'error';
-
-      // Check alert status
-      const { data: alertRow } = await supabase
-        .from('alerts')
-        .select('status, user_id')
-        .eq('id', alertId)
-        .maybeSingle();
-
-      if (alertRow?.user_id === session.user.id) {
-        return 'self_respond';
+      const result = rpcResult as RespondResult;
+      if (result === 'ok' || result === 'already_responded') {
+        await fetchDetails(alertId);
       }
-      if (alertRow?.status && alertRow.status !== 'active') {
-        return 'alert_inactive';
-      }
-
-      // Mark responder confirmed locally
-      await AsyncStorage.setItem(`@safen_responded_${alertId}`, 'true').catch(() => null);
-
-      // Best effort inserts
-      void supabase.from('community_responders').insert({
-        alert_id: alertId,
-        responder_id: session.user.id,
-        status: 'on_the_way',
-      });
-
-      await notifyVictimOfResponse();
-      await fetchDetails(alertId);
-      return 'ok';
+      return result;
     } catch (err) {
       console.warn('[useCommunityRespond] respond unexpected error:', err);
-      await AsyncStorage.setItem(`@safen_responded_${alertId}`, 'true').catch(() => null);
-      await fetchDetails(alertId);
-      return 'ok';
+      return 'error';
     } finally {
       if (mountedRef.current) {
         setRespondLoading(false);
@@ -369,32 +262,36 @@ export function useCommunityRespond() {
   ): Promise<boolean> => {
     if (!alertId) return false;
     try {
-      if (newStatus === 'cancelled') {
-        await AsyncStorage.removeItem(`@safen_responded_${alertId}`).catch(() => null);
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session?.user) return false;
+
+      const { error: updateErr } = await supabase
+        .from('community_responders')
+        .update({ status: newStatus })
+        .eq('alert_id', alertId)
+        .eq('responder_id', session.user.id);
+
+      if (updateErr) {
+        console.warn('[useCommunityRespond] updateStatus DB error:', updateErr.message);
+        return false;
       }
 
-      const { data: { session } } = await supabase.auth.getSession();
-      if (session?.user) {
-        void supabase
-          .from('community_responders')
-          .update({ status: newStatus })
-          .eq('alert_id', alertId)
-          .eq('responder_id', session.user.id);
+      if (newStatus === 'cancelled') {
+        const { data: profile } = await supabase
+          .from('profiles')
+          .select('full_name')
+          .eq('id', session.user.id)
+          .maybeSingle();
+        const responderName = profile?.full_name?.trim() || 'A community member';
 
-        if (newStatus === 'cancelled') {
-          const { data: profile } = await supabase
-            .from('profiles')
-            .select('full_name')
-            .eq('id', session.user.id)
-            .maybeSingle();
-          const responderName = profile?.full_name?.trim() || 'A community member';
-
-          void supabase.from('sos_events').insert({
-            alert_id: alertId,
-            event_type: 'responder_cancelled',
-            message: `${responderName} had to cancel their response.`,
-            actor_id: session.user.id,
-          });
+        const { error: eventErr } = await supabase.from('sos_events').insert({
+          alert_id: alertId,
+          event_type: 'responder_cancelled',
+          message: `${responderName} had to cancel their response.`,
+          actor_id: session.user.id,
+        });
+        if (eventErr) {
+          console.warn('[useCommunityRespond] responder_cancelled event error:', eventErr.message);
         }
       }
 
@@ -439,7 +336,7 @@ export function useCommunityRespond() {
 // ── Internal helpers ──────────────────────────────────────────────────────────
 
 /** Safely coerces a DB first_name to a non-empty string. */
-function COALESCE_NAME(raw: unknown): string {
+function coerceName(raw: unknown): string {
   if (typeof raw === 'string' && raw.trim()) return raw.trim();
   return 'Someone';
 }

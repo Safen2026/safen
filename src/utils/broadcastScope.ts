@@ -1,5 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
+export const COMMUNITY_RADIUS_METERS = 3000;
+export const COMMUNITY_RADIUS_KM = COMMUNITY_RADIUS_METERS / 1000;
+
 export type BroadcastScope = 'both' | 'contacts_only';
 export type BroadcastScopeContext = 'home' | 'report' | 'settings';
 
@@ -25,8 +28,8 @@ export const SCOPE_OPTIONS: Record<BroadcastScope, ScopeOptionMeta> = {
   both: {
     scope: 'both',
     title: 'Contacts & Nearby Community',
-    badge: 'Contacts & Community (800m)',
-    description: 'Alerts your emergency contacts and notifies verified Safen users within ~800m for immediate first response.',
+    badge: `Contacts & Community (${COMMUNITY_RADIUS_KM}km)`,
+    description: `Alerts your emergency contacts and notifies verified Safen users within ~${COMMUNITY_RADIUS_KM}km for immediate first response.`,
     icon: 'shield-checkmark',
     accentColor: '#10B981', // emerald
   },
@@ -53,7 +56,7 @@ const SCOPE_CONTEXT_COPY: Record<BroadcastScopeContext, ScopeModalCopy> = {
     title: 'Report Audience',
     subtitle: 'Choose who receives this safety report',
     descriptions: {
-      both: 'Notifies your emergency contacts and alerts verified Safen users in your area for community awareness.',
+      both: `Notifies your emergency contacts and alerts verified Safen users within ~${COMMUNITY_RADIUS_KM}km for community awareness.`,
       contacts_only: 'Only notifies your trusted emergency contacts. Keeps this report private from neighbors.',
     },
   },
@@ -63,7 +66,7 @@ const SCOPE_CONTEXT_COPY: Record<BroadcastScopeContext, ScopeModalCopy> = {
     footerNote:
       'Used as your default for both SOS alerts and incident reports. You can still switch it right before triggering an SOS or submitting a report.',
     descriptions: {
-      both: 'Notifies your emergency contacts and verified Safen users nearby when you trigger an SOS or submit a report.',
+      both: `Notifies your emergency contacts and verified Safen users within ~${COMMUNITY_RADIUS_KM}km when you trigger an SOS or submit a report.`,
       contacts_only: 'Only notifies your trusted emergency contacts for SOS alerts and reports. Keeps activity private from neighbors.',
     },
   },

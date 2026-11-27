@@ -3,19 +3,18 @@ import {
   View,
   Text,
   StyleSheet,
-  ScrollView,
+  FlatList,
   TouchableOpacity,
   ActivityIndicator,
   RefreshControl,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import * as Linking from 'expo-linking';
 import { useTheme } from '../../context/ThemeContext';
 import { useSafetyFeed } from '../../hooks/useSafetyFeed';
 import { FeedEmptyState } from './FeedEmptyState';
 import { timeAgo } from '../../utils/dateUtils';
-import { openCoordinateInMaps } from '../../utils/location';
+import { openCoordinateInMaps, openSafeHttpUrl } from '../../utils/location';
 import { Shadows } from '../../constants/Theme';
 import type { FeedRow, FeedSeverity } from '../../lib/feed';
 
@@ -102,6 +101,7 @@ const FeedCard = React.memo(({ item, onPress }: FeedCardProps) => {
     </TouchableOpacity>
   );
 });
+FeedCard.displayName = 'FeedCard';
 
 class ErrorBoundary extends Component<
   { children: React.ReactNode },
@@ -138,18 +138,40 @@ interface SafetyFeedContentProps {
   showBackButton?: boolean;
 }
 
+const keyExtractor = (item: FeedRow) => `${item.kind}-${item.id}`;
+
 function SafetyFeedContent({ showBackButton = false }: SafetyFeedContentProps) {
   const { colors } = useTheme();
   const router = useRouter();
-  const { items, loading, refreshing, isNationalOnly, refresh } = useSafetyFeed(20);
+  const { items, loading, refreshing, isNationalOnly, refresh, loadMore } = useSafetyFeed(20);
+
+  const handleBack = useCallback(() => {
+    router.back();
+  }, [router]);
+
+  const handleRefresh = useCallback(() => {
+    void refresh();
+  }, [refresh]);
 
   const handleOpen = useCallback((row: FeedRow) => {
     if (row.deep_link) {
-      void Linking.openURL(row.deep_link);
+      void openSafeHttpUrl(row.deep_link);
     } else if (row.lat != null && row.lng != null) {
       void openCoordinateInMaps(row.lat, row.lng, row.headline);
     }
   }, []);
+
+  const renderItem = useCallback(
+    ({ item }: { item: FeedRow }) => <FeedCard item={item} onPress={handleOpen} />,
+    [handleOpen],
+  );
+
+  const renderEmpty = useCallback(() => {
+    if (loading) {
+      return <ActivityIndicator style={styles.loader} color={colors.text.secondary} />;
+    }
+    return <FeedEmptyState nationalOnly={isNationalOnly} />;
+  }, [loading, isNationalOnly, colors.text.secondary]);
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
@@ -161,7 +183,7 @@ function SafetyFeedContent({ showBackButton = false }: SafetyFeedContentProps) {
         ]}
       >
         {showBackButton ? (
-          <TouchableOpacity onPress={() => router.back()} accessibilityLabel="Go back" style={styles.backBtn}>
+          <TouchableOpacity onPress={handleBack} accessibilityLabel="Go back" accessibilityRole="button" style={styles.backBtn}>
             <MaterialCommunityIcons name="chevron-left" size={28} color={colors.text.primary} />
           </TouchableOpacity>
         ) : null}
@@ -171,35 +193,34 @@ function SafetyFeedContent({ showBackButton = false }: SafetyFeedContentProps) {
             !showBackButton && styles.tabHeaderTitle,
             { color: colors.text.primary },
           ]}
+          accessibilityRole="header"
         >
           {isNationalOnly ? 'Security Updates' : 'Recent in Your Area'}
         </Text>
         {showBackButton ? <View style={styles.spacer} /> : null}
       </View>
 
-      <ScrollView
+      <FlatList
+        data={items}
+        keyExtractor={keyExtractor}
+        renderItem={renderItem}
+        ListEmptyComponent={renderEmpty}
         contentContainerStyle={styles.scrollContent}
+        onEndReached={loadMore}
+        onEndReachedThreshold={0.4}
+        initialNumToRender={10}
+        maxToRenderPerBatch={8}
+        windowSize={5}
+        removeClippedSubviews
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
-            onRefresh={() => { void refresh(); }}
+            onRefresh={handleRefresh}
             tintColor={colors.primary}
             colors={[colors.primary]}
           />
         }
-      >
-        {loading && items.length === 0 && (
-          <ActivityIndicator style={styles.loader} color={colors.text.secondary} />
-        )}
-
-        {!loading && items.length === 0 && (
-          <FeedEmptyState nationalOnly={isNationalOnly} />
-        )}
-
-        {items.map((item) => (
-          <FeedCard key={item.id} item={item} onPress={handleOpen} />
-        ))}
-      </ScrollView>
+      />
     </View>
   );
 }

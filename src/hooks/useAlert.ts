@@ -18,6 +18,7 @@ import {
   type BroadcastScope,
   getStoredBroadcastScope,
   setStoredBroadcastScope,
+  COMMUNITY_RADIUS_KM,
 } from '../utils/broadcastScope';
 import {
   startBackgroundLocationTracking,
@@ -75,7 +76,7 @@ export function useAlert() {
 
       const { data } = await supabase
         .from('alerts')
-        .select('id, type')
+        .select('id, type, broadcast_scope')
         .eq('user_id', user.id)
         .eq('status', 'active')
         .gte('created_at', twentyFourHoursAgo)
@@ -85,10 +86,14 @@ export function useAlert() {
 
       if (isMounted && data) {
         const storedScope = (await AsyncStorage.getItem(`@safen_active_alert_scope_${data.id}`)) as BroadcastScope | null;
+        const dbScope = data.broadcast_scope === 'contacts_only' || data.broadcast_scope === 'both'
+          ? data.broadcast_scope
+          : null;
+        const resolvedScope: BroadcastScope = dbScope ?? (storedScope === 'contacts_only' ? 'contacts_only' : 'both');
         setActiveAlert({
           id: data.id,
           type: data.type as AlertType,
-          scope: storedScope === 'contacts_only' ? 'contacts_only' : 'both',
+          scope: resolvedScope,
         });
       }
     };
@@ -150,7 +155,7 @@ export function useAlert() {
         const fetchPromise = Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
         const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), 4000));
         const freshLocation = await Promise.race([fetchPromise, timeoutPromise]);
-        
+
         if (freshLocation) location = freshLocation;
       }
       if (!location) return null;
@@ -201,16 +206,9 @@ export function useAlert() {
       const cacheKey = `safen_cached_contacts_${user.id}`;
       const raw = await AsyncStorage.getItem(cacheKey);
 
-      // Cache format: { cachedAt: number, contacts: CachedContact[] }
-      // Older builds wrote a plain CachedContact[] — handle both shapes gracefully.
       type CachedContact = { name: string; phone: string; status: string };
       type CacheEnvelope = { cachedAt?: number; contacts?: CachedContact[] };
 
-      // NOTE: We deliberately do NOT expire this cache by time. It refreshes
-      // automatically whenever the user is online. If a contact removes themselves
-      // while the user is offline, that gets cleaned up on the next online sync.
-      // Blocking SOS because a cache is "old" is far more dangerous than sending
-      // to a slightly stale contact list.
       let smsContacts: { name: string; phone: string }[] = [];
 
       if (raw) {
@@ -220,12 +218,10 @@ export function useAlert() {
 
         if (isEnvelope) {
           const { contacts } = parsed as CacheEnvelope;
-          // Only skip if the envelope is literally empty/malformed
           if (contacts && contacts.length > 0) {
             contactList = contacts;
           }
         } else {
-          // Legacy plain-array format
           contactList = parsed as CachedContact[];
         }
 
@@ -235,8 +231,6 @@ export function useAlert() {
       }
 
       if (smsContacts.length === 0) {
-        // Cache is cold (never visited contacts tab) or all contacts are unaccepted.
-        // Surface this clearly so the caller can show a meaningful error.
         console.warn('[useAlert] Offline SMS skipped: no accepted contacts found in cache.');
         setLoading(false);
         setLoadingMessage(null);
@@ -259,20 +253,20 @@ export function useAlert() {
 
     // ── ONLINE PATH ──────────────────────────────────────────────────────
     setLoadingMessage('Connecting to emergency network...');
-    
+
     // Now it's safe to run Supabase queries because we know we are online
-    const [profileRes, smsContacts] = await Promise.all([
+    await Promise.all([
       supabase.from('profiles').select('full_name').eq('id', user.id).maybeSingle(),
       getEmergencyContactPhones(user.id),
     ]);
-    const senderName = getUserDisplayName(user, profileRes.data?.full_name);
 
     setLoadingMessage('Activating SOS protocol...');
-    
+
     const basePayload = {
       user_id: user.id,
       type,
       status: 'active',
+      broadcast_scope: effectiveScope,
       latitude: coords?.latitude ?? null,
       longitude: coords?.longitude ?? null,
     };
@@ -292,8 +286,6 @@ export function useAlert() {
     }
 
     if (!data) {
-      // The description insert either wasn't attempted (no description) or
-      // failed (e.g. schema mismatch) — log the original error before retrying.
       if (description?.trim() && error) {
         console.warn('[useAlert] Description insert failed, retrying without description:', error.message);
       }
@@ -326,7 +318,7 @@ export function useAlert() {
       alert_id: data.id,
       event_type: 'system',
       message: effectiveScope === 'both'
-        ? 'Emergency triggered. Alerting contacts and nearby community (~800m)...'
+        ? `Emergency triggered. Alerting contacts and nearby community (~${COMMUNITY_RADIUS_KM}km)...`
         : 'Emergency triggered in discreet mode. Alerting trusted contacts only...',
       actor_id: user.id,
     }).then(({ error: insertErr }) => {
@@ -344,7 +336,7 @@ export function useAlert() {
 
     // Fan out to nearby community if broadcast scope includes community
     if (effectiveScope === 'both') {
-      notifyCommunityNearby({
+      void notifyCommunityNearby({
         alertId: data.id,
         type,
         latitude: coords?.latitude ?? undefined,
@@ -353,7 +345,7 @@ export function useAlert() {
       });
     }
 
-    // Broadcast instant ping to all nearby devices on safety radar
+    // Broadcast instant ping to all nearby devices
     supabase.channel('safety-radar-channel').send({
       type: 'broadcast',
       event: 'radar_ping',
@@ -405,7 +397,7 @@ export function useAlert() {
       if (insertErr) console.warn('Failed to insert cancellation event:', insertErr);
     });
 
-    // Broadcast instant ping to all nearby devices on safety radar
+    // Broadcast instant ping to all nearby devices
     supabase.channel('safety-radar-channel').send({
       type: 'broadcast',
       event: 'radar_ping',
@@ -421,19 +413,35 @@ export function useAlert() {
     setIsEscalating(true);
     try {
       const coords = await getLocation();
-      await notifyCommunityNearby({
+      const { error: scopeErr } = await supabase
+        .from('alerts')
+        .update({
+          broadcast_scope: 'both',
+          ...(coords ? { latitude: coords.latitude, longitude: coords.longitude } : {}),
+        })
+        .eq('id', activeAlert.id);
+
+      if (scopeErr) {
+        console.warn('[useAlert] Failed to update alert broadcast_scope:', scopeErr.message);
+        return false;
+      }
+
+      const broadcastRes = await notifyCommunityNearby({
         alertId: activeAlert.id,
         type: activeAlert.type,
         latitude: coords?.latitude ?? undefined,
         longitude: coords?.longitude ?? undefined,
       });
+      if (!broadcastRes.ok) {
+        return false;
+      }
 
       const { data: { session } } = await supabase.auth.getSession();
       if (session?.user?.id) {
         void supabase.from('sos_events').insert({
           alert_id: activeAlert.id,
           event_type: 'system',
-          message: 'Alert escalated: Nearby community notified within ~800m.',
+          message: `Alert escalated: Nearby community notified within ~${COMMUNITY_RADIUS_KM}km.`,
           actor_id: session.user.id,
         });
       }
@@ -442,14 +450,14 @@ export function useAlert() {
         console.warn('[useAlert] Failed to persist escalated scope to storage:', err);
       });
       setActiveAlert((prev) => (prev ? { ...prev, scope: 'both' } : null));
-      // Broadcast instant ping to all nearby devices on safety radar
+
       supabase.channel('safety-radar-channel').send({
         type: 'broadcast',
         event: 'radar_ping',
         payload: { alertId: activeAlert.id, action: 'escalated' },
       }).catch(() => {});
 
-    return true;
+      return true;
     } catch (err) {
       console.warn('[useAlert] escalateToCommunity failed:', err);
       return false;
@@ -480,5 +488,3 @@ export function useAlert() {
     cancelAlert,
   ]);
 }
-
-

@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useRef, useState, useMemo } from 'react';
+import { useCallback, useEffect, useRef, useState, useMemo, useContext } from 'react';
 import { AppState } from 'react-native';
 import { RealtimePostgresChangesPayload } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
 import { contactEvents, radarEvents } from '../lib/events';
 import { Notifications, isExpoGo } from '../lib/expoNotifications';
+import { NotificationsProvider, useNotifications } from '../context/NotificationsContext';
 
+export { NotificationsProvider, useNotifications };
 
 export type AppNotification = {
   id: string;
@@ -25,19 +27,53 @@ export type AppNotification = {
   created_at: string;
 };
 
-export function useNotifications() {
+export interface NotificationsContextValue {
+  notifications: AppNotification[];
+  loading: boolean;
+  unreadCount: number;
+  refetch: () => Promise<void>;
+  markAllRead: () => Promise<void>;
+  removeNotification: (id: string) => Promise<void>;
+}
+
+/**
+ * Shallow-equality check for the fetched notifications list so idle 8s polling
+ * causes zero React state updates and zero child re-renders when nothing changed.
+ */
+function hasNotificationsChanged(prev: AppNotification[], next: AppNotification[]): boolean {
+  if (prev.length !== next.length) return true;
+  for (let i = 0; i < prev.length; i += 1) {
+    const a = prev[i];
+    const b = next[i];
+    if (
+      a.id !== b.id ||
+      a.is_read !== b.is_read ||
+      a.title !== b.title ||
+      a.body !== b.body ||
+      a.latitude !== b.latitude ||
+      a.longitude !== b.longitude
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function useNotificationsState(): NotificationsContextValue {
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [loading, setLoading] = useState(true);
   const userIdRef = useRef<string | null>(null);
+  const notificationsRef = useRef(notifications);
+  notificationsRef.current = notifications;
 
   const fetchNotifications = useCallback(async () => {
-    // getSession() reads from local cache — never makes a network round-trip.
-    // getUser() contacts the Auth server on every call, which hammers the network
-    // when called from a 30s poll + AppState listener simultaneously.
     const { data: { session } } = await supabase.auth.getSession();
     const user = session?.user;
     if (!user) {
-      setNotifications([]);
+      userIdRef.current = null;
+      if (notificationsRef.current.length > 0) {
+        setNotifications([]);
+      }
       setLoading(false);
       return;
     }
@@ -50,44 +86,69 @@ export function useNotifications() {
       .order('created_at', { ascending: false })
       .limit(30);
 
-    if (!error && data) setNotifications(data);
+    if (!error && data) {
+      setNotifications((prev) => (hasNotificationsChanged(prev, data) ? data : prev));
+    }
     setLoading(false);
   }, []);
 
-
   // Initial load
-  useEffect(() => { fetchNotifications(); }, [fetchNotifications]);
+  useEffect(() => {
+    void fetchNotifications();
+  }, [fetchNotifications]);
 
-  // Realtime subscription with reconnection + missed-event recovery
+  // Realtime subscription with reconnection, sign-out cleanup, and poll fallback
   useEffect(() => {
     let channel: ReturnType<typeof supabase.channel> | null = null;
     let pollTimer: ReturnType<typeof setInterval> | null = null;
     let isMounted = true;
 
+    const teardownActiveStream = () => {
+      if (channel) {
+        supabase.removeChannel(channel).catch(() => {});
+        channel = null;
+      }
+      if (pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
+    };
+
+    const startPolling = () => {
+      if (!pollTimer) {
+        pollTimer = setInterval(() => {
+          void fetchNotifications();
+        }, 8_000);
+      }
+    };
+
     function setupChannel(userId: string) {
-      // Remove previous channel before creating a new one
       if (channel) {
         supabase.removeChannel(channel).catch(() => {});
         channel = null;
       }
 
-      const handleNewNotification = (payload: RealtimePostgresChangesPayload<AppNotification>) => {
-        const row = payload.new as AppNotification;
-
-        // Merge, avoiding duplicates if realtime fires multiple times
-        setNotifications(prev => {
-          if (payload.eventType === 'UPDATE') {
-            return prev.map(n => n.id === row.id ? { ...n, ...row } : n);
+      const handleRealtimeChange = (payload: RealtimePostgresChangesPayload<AppNotification>) => {
+        if (payload.eventType === 'DELETE') {
+          const oldId = (payload.old as Partial<AppNotification>)?.id;
+          if (oldId) {
+            setNotifications((prev) => prev.filter((n) => n.id !== oldId));
           }
-          return prev.some(n => n.id === row.id) ? prev : [row, ...prev];
+          return;
+        }
+
+        const row = payload.new as AppNotification;
+        setNotifications((prev) => {
+          if (payload.eventType === 'UPDATE') {
+            return prev.map((n) => (n.id === row.id ? { ...n, ...row } : n));
+          }
+          return prev.some((n) => n.id === row.id) ? prev : [row, ...prev];
         });
 
-        // Signal contacts screen to refresh when sender gets accept/decline response
         if (row.title === 'Request Accepted' || row.title === 'Request Declined') {
           contactEvents.emitRefresh();
         }
 
-        // Signal Safety Radar map to refresh immediately on any emergency alert or cancellation
         if (
           row.type === 'sos' ||
           row.type === 'medical' ||
@@ -99,8 +160,6 @@ export function useNotifications() {
           radarEvents.emitRefresh();
         }
 
-        // Fire local banner only for new incoming notifications — not for
-        // UPDATE events (e.g. is_read changes), which have no new information.
         if (payload.eventType === 'INSERT' && !isExpoGo && Notifications) {
           Notifications.scheduleNotificationAsync({
             content: {
@@ -115,7 +174,7 @@ export function useNotifications() {
       };
 
       channel = supabase
-        .channel(`notifications:user:${userId}:${Date.now()}`)
+        .channel(`notifications:user:${userId}`)
         .on(
           'postgres_changes',
           {
@@ -124,25 +183,31 @@ export function useNotifications() {
             table: 'notifications',
             filter: `recipient_id=eq.${userId}`,
           },
-          handleNewNotification
+          handleRealtimeChange,
         )
         .on(
           'postgres_changes',
           {
-            // Handles is_read changes (e.g. markAllRead confirmed by server,
-            // or a future multi-device read-sync). Banner does NOT fire for
-            // UPDATE — see the eventType guard in handleNewNotification.
             event: 'UPDATE',
             schema: 'public',
             table: 'notifications',
             filter: `recipient_id=eq.${userId}`,
           },
-          handleNewNotification
+          handleRealtimeChange,
+        )
+        .on(
+          'postgres_changes',
+          {
+            event: 'DELETE',
+            schema: 'public',
+            table: 'notifications',
+            filter: `recipient_id=eq.${userId}`,
+          },
+          handleRealtimeChange,
         )
         .subscribe((status) => {
-          // On every (re)connect, fetch to catch any missed events during the outage
           if (status === 'SUBSCRIBED') {
-            fetchNotifications();
+            void fetchNotifications();
           }
         });
     }
@@ -155,44 +220,44 @@ export function useNotifications() {
       userIdRef.current = user.id;
 
       setupChannel(user.id);
-
-      // 8-second polling fallback — ensures near-real-time coverage even if
-      // Supabase Realtime misses an event (e.g. network blip, subscription lag).
-      pollTimer = setInterval(() => fetchNotifications(), 8_000);
+      startPolling();
     })();
 
-    // Re-subscribe when auth state changes (sign-in after app open)
     const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
       if (!isMounted) return;
       const userId = session?.user?.id;
       if (userId) {
-        userIdRef.current = userId;
-        setupChannel(userId);
-        fetchNotifications();
+        if (userIdRef.current !== userId) {
+          userIdRef.current = userId;
+          setupChannel(userId);
+          startPolling();
+          void fetchNotifications();
+        }
+      } else {
+        userIdRef.current = null;
+        teardownActiveStream();
+        setNotifications([]);
       }
     });
 
-    // AppState: re-fetch the moment the app comes back to foreground
     const appStateSub = AppState.addEventListener('change', (state: string) => {
-      if (state === 'active') fetchNotifications();
+      if (state === 'active' && userIdRef.current) {
+        void fetchNotifications();
+      }
     });
 
     return () => {
       isMounted = false;
-      if (channel) supabase.removeChannel(channel);
-      if (pollTimer) clearInterval(pollTimer);
+      teardownActiveStream();
       authListener.subscription.unsubscribe();
       appStateSub.remove();
     };
   }, [fetchNotifications]);
 
-  const notificationsRef = useRef(notifications);
-  notificationsRef.current = notifications;
-
   const markAllRead = useCallback(async () => {
-    const unreadIds = notificationsRef.current.filter(n => !n.is_read).map(n => n.id);
+    const unreadIds = notificationsRef.current.filter((n) => !n.is_read).map((n) => n.id);
     if (unreadIds.length === 0) return;
-    setNotifications(prev => prev.map(n => ({ ...n, is_read: true })));
+    setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
     const { error } = await supabase
       .from('notifications')
       .update({ is_read: true })
@@ -201,14 +266,15 @@ export function useNotifications() {
   }, []);
 
   const removeNotification = useCallback(async (id: string) => {
-    setNotifications(prev => prev.filter(n => n.id !== id));
+    setNotifications((prev) => prev.filter((n) => n.id !== id));
     const { error } = await supabase.from('notifications').delete().eq('id', id);
     if (error) console.warn('removeNotification failed:', error.message);
   }, []);
 
-  const unreadCount = useMemo(() => {
-    return notifications.filter(n => !n.is_read).length;
-  }, [notifications]);
+  const unreadCount = useMemo(
+    () => notifications.filter((n) => !n.is_read).length,
+    [notifications],
+  );
 
   return useMemo(() => ({
     notifications,

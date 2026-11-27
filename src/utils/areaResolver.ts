@@ -1,11 +1,78 @@
 import * as Location from 'expo-location';
 import { matchLga, matchState } from '../lib/area';
 import { supabase } from '../lib/supabase';
+import { getDistanceMeters } from './location';
 
 export interface ResolvedAreaCodes {
   stateCode: string | null;
   lgaCode: string | null;
   reason?: string;
+}
+
+const PRESENCE_SYNC_MIN_MOVE_METERS = 200;
+const PRESENCE_SYNC_MAX_AGE_MS = 5 * 60 * 1000;
+
+let lastSyncedPresence: { userId: string; lat: number; lng: number; syncedAt: number } | null = null;
+let syncInFlight: Promise<void> | null = null;
+
+/**
+ * Syncs the current user's coarse coordinates (~110m precision) to the
+ * RLS-locked `user_presence_locations` table so radius-based community alerts
+ * work across LGA borders without exposing location on `profiles`.
+ * Throttled by movement (>= 200m) and time (>= 5 min) unless `force` is true.
+ */
+export async function syncPresenceLocation(
+  latitude: number,
+  longitude: number,
+  options?: { force?: boolean },
+): Promise<void> {
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return;
+  if (latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) return;
+
+  if (syncInFlight) {
+    await syncInFlight;
+    return;
+  }
+
+  const runSync = async () => {
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      const userId = session?.user?.id;
+      if (!userId) return;
+
+      const coarseLat = Math.round(latitude * 1000) / 1000;
+      const coarseLng = Math.round(longitude * 1000) / 1000;
+      const now = Date.now();
+
+      if (!options?.force && lastSyncedPresence && lastSyncedPresence.userId === userId) {
+        const moved = getDistanceMeters(lastSyncedPresence.lat, lastSyncedPresence.lng, coarseLat, coarseLng);
+        const age = now - lastSyncedPresence.syncedAt;
+        if (moved < PRESENCE_SYNC_MIN_MOVE_METERS && age < PRESENCE_SYNC_MAX_AGE_MS) {
+          return;
+        }
+      }
+
+      const { error } = await supabase
+        .from('user_presence_locations')
+        .upsert(
+          { user_id: userId, coarse_lat: coarseLat, coarse_lng: coarseLng },
+          { onConflict: 'user_id' },
+        );
+
+      if (error) {
+        console.warn('[presence] could not sync coarse location:', error.message);
+      } else {
+        lastSyncedPresence = { userId, lat: coarseLat, lng: coarseLng, syncedAt: now };
+      }
+    } catch (err) {
+      console.warn('[presence] sync exception:', err);
+    } finally {
+      syncInFlight = null;
+    }
+  };
+
+  syncInFlight = runSync();
+  await syncInFlight;
 }
 
 /**

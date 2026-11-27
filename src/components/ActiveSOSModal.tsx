@@ -21,7 +21,7 @@ import { useTheme } from '../context/ThemeContext';
 import { CancelSOSModal } from './CancelSOSModal';
 import { SOSFeed } from './SOSFeed';
 import { useAlertContext } from '../context/AlertContext';
-import type { BroadcastScope } from '../utils/broadcastScope';
+import { COMMUNITY_RADIUS_KM, type BroadcastScope } from '../utils/broadcastScope';
 import { showToast } from '../utils/toast';
 
 // ─── Props ───────────────────────────────────────────────────────────────────
@@ -63,7 +63,7 @@ export const ActiveSOSModal = React.memo(({
     if (success) {
       showToast({
         title: 'Community Notified',
-        subtitle: 'Nearby Safen first responders (~800m) have been alerted.',
+        subtitle: `Nearby Safen first responders (~${COMMUNITY_RADIUS_KM}km) have been alerted.`,
         icon: 'megaphone',
       });
     }
@@ -316,7 +316,7 @@ export const ActiveSOSModal = React.memo(({
                   {currentScope === 'both' ? 'Community Responders' : 'Community Broadcast'}
                 </Text>
                 <Text style={styles.checklistSub}>
-                  {currentScope === 'both' ? 'Notified (~800m radius)' : 'Private (Contacts Only)'}
+                  {currentScope === 'both' ? `Notified (~${COMMUNITY_RADIUS_KM}km radius)` : 'Private (Contacts Only)'}
                 </Text>
               </View>
               {currentScope === 'both' ? (
@@ -367,13 +367,13 @@ export const ActiveSOSModal = React.memo(({
               disabled={isEscalating}
               activeOpacity={0.8}
               accessibilityRole="button"
-              accessibilityLabel="Broaden alert to nearby community first responders within 800 meters"
+              accessibilityLabel={`Broaden alert to nearby community first responders within ${COMMUNITY_RADIUS_KM} kilometers`}
             >
               <View style={styles.escalateIconWrap}>
                 <Ionicons name="megaphone" size={18} color="#fff" />
               </View>
               <View style={styles.escalateTextContainer}>
-                <Text style={styles.escalateTitle}>Broaden to Community (~800m)</Text>
+                <Text style={styles.escalateTitle}>Broaden to Community (~{COMMUNITY_RADIUS_KM}km)</Text>
                 <Text style={styles.escalateSub}>Alert verified neighbors nearby for faster on-site help</Text>
               </View>
               {isEscalating ? (

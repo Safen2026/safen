@@ -15,6 +15,7 @@ import { useAppUpdates } from '../src/hooks/useAppUpdates';
 import { AppUpdateModal } from '../src/components/AppUpdateModal';
 import { HapticsProvider } from '../src/context/HapticsContext';
 import { AlertProvider } from '../src/context/AlertContext';
+import { NotificationsProvider } from '../src/context/NotificationsContext';
 import '../src/services/backgroundLocation';
 
 export default function RootLayout() {
@@ -49,9 +50,11 @@ export default function RootLayout() {
     <ThemeProvider>
       <HapticsProvider>
         <SessionContext.Provider value={session}>
-          <AlertProvider>
-            <RootNavigator loading={loading} session={session} />
-          </AlertProvider>
+          <NotificationsProvider>
+            <AlertProvider>
+              <RootNavigator loading={loading} session={session} />
+            </AlertProvider>
+          </NotificationsProvider>
         </SessionContext.Provider>
       </HapticsProvider>
     </ThemeProvider>

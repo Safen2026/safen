@@ -10,6 +10,7 @@ import { useTheme } from '../context/ThemeContext';
 import type { ThemeColors } from '../constants/Theme';
 
 import { formatAddress, getDistanceMeters, openCoordinateInMaps } from '../utils/location';
+import { syncPresenceLocation } from '../utils/areaResolver';
 
 type LocationState = {
   address: string;
@@ -123,6 +124,7 @@ export const LocationCard = React.memo(() => {
       }
 
       const { latitude, longitude, accuracy } = pos.coords;
+      void syncPresenceLocation(latitude, longitude);
       const address = await geocodePosition(latitude, longitude);
       if (!isMounted.current) return;
 
@@ -183,6 +185,7 @@ export const LocationCard = React.memo(() => {
           async (newPos) => {
             if (!isActive || !newPos?.coords) return;
             const { latitude, longitude, accuracy } = newPos.coords;
+            void syncPresenceLocation(latitude, longitude);
 
             // Check how far we moved from last geocoded place
             const last = lastGeocodedCoords.current;

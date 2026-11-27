@@ -1,5 +1,5 @@
 import { supabase } from './supabase';
-import { resolveAreaFromCoords, syncProfileArea } from '../utils/areaResolver';
+import { syncPresenceLocation } from '../utils/areaResolver';
 
 export type NotifyType =
   | 'sos' | 'medical' | 'police' | 'fire' | 'report'
@@ -127,14 +127,10 @@ export async function notifyEmergencyContacts(params: NotifyParams): Promise<voi
 }
 
 /**
- * Fans out an urgent alert to verified Safen users located in the same LGA/area.
- * Excludes the sender and any contacts who are already notified via notifyEmergencyContacts.
- *
- * Privacy model (Responder-Gated Disclosure):
- *   • Notification row: first name only + coarse coords (~11m) — enough to humanise
- *     the alert and let the recipient judge proximity. No full name, no exact unit.
- *   • Exact coords + full name: only unlocked server-side via get_community_alert_details()
- *     AFTER the recipient inserts a row into community_responders (i.e. taps "I'm Responding").
+ * Fans out an urgent alert to nearby verified Safen users via `broadcast_community_sos`.
+ * Server-side RPC excludes the sender & accepted contacts, applies 3km GPS distance
+ * matching on private `user_presence_locations`, and writes first-name + coarse coords
+ * (~110m) until a responder taps "I'm Responding" to unlock exact details.
  */
 export async function notifyCommunityNearby(params: {
   alertId: string;
@@ -142,105 +138,37 @@ export async function notifyCommunityNearby(params: {
   latitude?: number | null;
   longitude?: number | null;
   detailsSnippet?: string | null;
-}): Promise<{ count: number }> {
+}): Promise<{ count: number; ok: boolean }> {
   try {
     const { data: { session } } = await supabase.auth.getSession();
     const user = session?.user;
-    if (!user) return { count: 0 };
+    if (!user) return { count: 0, ok: false };
 
-    // Get sender's profile to find their last_lga_code and sender name
-    const [senderProfileRes, acceptedContacts] = await Promise.all([
-      supabase
-        .from('profiles')
-        .select('full_name, last_lga_code')  // last_state_code not needed here
-        .eq('id', user.id)
-        .maybeSingle(),
-      getAcceptedContactIds(user.id),
-    ]);
-
-    const senderProfile = senderProfileRes.data;
-    const lgaCode = senderProfile?.last_lga_code;
-    const fullName = senderProfile?.full_name?.trim() || '';
-
-    // Extract first name only — humanises the alert without exposing full identity
-    const firstName = fullName.split(' ')[0] || 'Someone';
-
-    if (!lgaCode) {
-      console.warn('[notifyCommunityNearby] Sender has no last_lga_code; skipping community broadcast');
-      return { count: 0 };
+    if (params.latitude != null && params.longitude != null) {
+      await syncPresenceLocation(params.latitude, params.longitude);
     }
 
-    // Query profiles in the same LGA who have push enabled
-    const { data: communityUsers, error: queryErr } = await supabase
-      .from('profiles')
-      .select('id, expo_push_token')
-      .eq('last_lga_code', lgaCode)
-      .eq('push_enabled', true)
-      .neq('id', user.id)
-      .not('expo_push_token', 'is', null)
-      .limit(50); // Bound community radius broadcast to prevent notification storms
+    const { data, error } = await supabase.rpc('broadcast_community_sos', {
+      p_alert_id: params.alertId,
+    });
 
-    if (queryErr || !communityUsers || communityUsers.length === 0) {
-      return { count: 0 };
+    if (error) {
+      console.warn('[notifyCommunityNearby] RPC failed:', error.message);
+      return { count: 0, ok: false };
     }
 
-    // Filter out contacts who already received the private emergency contact notification
-    const contactSet = new Set(acceptedContacts);
-    const recipients = communityUsers.filter(u => !contactSet.has(u.id));
-
-    if (recipients.length === 0) return { count: 0 };
-
-    const label = TYPE_LABEL[params.type] || 'Emergency SOS';
-    // Use first name to create an emotional hook that drives action.
-    // "Sarah needs help nearby" is far more compelling than "Someone nearby".
-    const title = `🚨 ${firstName} needs help — ${label}`;
-    const body = `${firstName} triggered a distress signal nearby. Tap to see how close you are and decide if you can help.`;
-
-    // PRIVACY & SAFETY: Round coordinates to 4 decimal places (~11m street-level)
-    // so community recipients can gauge approximate distance without pinpointing
-    // an exact room or apartment. Full coords unlock only after the user responds.
-    const communityLat = params.latitude != null ? Math.round(params.latitude * 10000) / 10000 : null;
-    const communityLng = params.longitude != null ? Math.round(params.longitude * 10000) / 10000 : null;
-
-    const rows = recipients.map(r => ({
-      recipient_id:          r.id,
-      sender_id:             user.id,
-      // First name only in the notification — full name gated behind respond action
-      sender_name:           firstName,
-      type:                  params.type,
-      title,
-      body,
-      // Coarse coords only — exact coords gated behind respond action
-      latitude:              communityLat,
-      longitude:             communityLng,
-      alert_id:              params.alertId,
-      // Flag used by the client to route to the community alert screen
-      // instead of the standard notification details modal.
-      is_community_broadcast: true,
-    }));
-
-    const { error: insertErr } = await supabase.from('notifications').insert(rows);
-    if (insertErr) {
-      console.warn('[notifyCommunityNearby] failed to insert notifications:', insertErr.message);
-      return { count: 0 };
-    }
-
-    return { count: rows.length };
+    return { count: typeof data === 'number' ? data : 0, ok: true };
   } catch (err) {
     console.warn('[notifyCommunityNearby] error:', err);
-    return { count: 0 };
+    return { count: 0, ok: false };
   }
 }
 
 /**
- * Sends a cancellation notification to emergency contacts (and nearby community if broadcast)
- * when the SOS owner cancels or resolves their alert.
- */
-/**
- * Broadcasts a submitted safety report to nearby community members in the same LGA
+ * Broadcasts a submitted safety report to nearby community members (3km radius)
  * via the server-side `broadcast_community_report` RPC.
  * Redacts reporter identity (`sender_id` NULL if anonymous, first name otherwise),
- * coarsens coordinates, rate-limits fan-out, and excludes emergency contacts.
+ * coarsens coordinates (~110m), rate-limits fan-out, and excludes emergency contacts.
  */
 export async function broadcastCommunityReport(params: {
   reportId: string;
@@ -252,18 +180,12 @@ export async function broadcastCommunityReport(params: {
     const user = session?.user;
     if (!user) return 0;
 
-    let lgaCode: string | null = null;
-    if (params.latitude != null && params.longitude != null) {
-      const resolved = await resolveAreaFromCoords(params.latitude, params.longitude);
-      lgaCode = resolved.lgaCode;
-      if (resolved.stateCode) {
-        void syncProfileArea(user.id, resolved.stateCode, resolved.lgaCode);
-      }
-    }
-
+    // Report coordinates are stored directly on the report row; the RPC matches
+    // nearby community recipients via 3km Haversine distance and falls back to
+    // profiles.last_lga_code automatically when coordinates are absent.
     const { data, error } = await supabase.rpc('broadcast_community_report', {
       p_report_id: params.reportId,
-      p_lga_code: lgaCode,
+      p_lga_code: null,
     });
 
     if (error) {
@@ -277,79 +199,20 @@ export async function broadcastCommunityReport(params: {
   }
 }
 
+/**
+ * Sends a cancellation / all-clear notification to emergency contacts and any
+ * community recipients who received the original SOS alert.
+ */
 export async function notifySosCancelled(params: {
   alertId: string;
   hadCommunityBroadcast?: boolean;
 }): Promise<void> {
   try {
-    const ctx = await resolveNotificationContext();
-    if (!ctx) return;
-    const { userId, senderName, contactIds } = ctx;
-
-    const allRecipientIds = new Set<string>(contactIds);
-
-    // If community was also broadcast to, inform nearby community users so they stand down
-    if (params.hadCommunityBroadcast) {
-      const { data: profile } = await supabase
-        .from('profiles')
-        .select('last_lga_code')
-        .eq('id', userId)
-        .maybeSingle();
-
-      if (profile?.last_lga_code) {
-        const { data: communityUsers } = await supabase
-          .from('profiles')
-          .select('id')
-          .eq('last_lga_code', profile.last_lga_code)
-          .eq('push_enabled', true)
-          .neq('id', userId)
-          .not('expo_push_token', 'is', null)
-          .limit(50);
-
-        if (communityUsers) {
-          for (const u of communityUsers) {
-            allRecipientIds.add(u.id);
-          }
-        }
-      }
-    }
-
-    // Also include every user who received an original notification for this alert
-    const { data: originalNotifs } = await supabase
-      .from('notifications')
-      .select('recipient_id')
-      .eq('alert_id', params.alertId);
-
-    if (originalNotifs) {
-      for (const n of originalNotifs) {
-        if (n.recipient_id !== userId) {
-          allRecipientIds.add(n.recipient_id);
-        }
-      }
-    }
-
-    if (allRecipientIds.size === 0) return;
-
-    const rows = Array.from(allRecipientIds).map(recipientId => {
-      const isContact = contactIds.includes(recipientId);
-      return {
-        recipient_id: recipientId,
-        sender_id: userId,
-        sender_name: isContact ? senderName : 'A neighbor',
-        type: 'sos_ack' as NotifyType,
-        title: isContact
-          ? `✅ Emergency Cancelled — ${senderName}`
-          : `✅ All Clear: Emergency Resolved Nearby`,
-        body: isContact
-          ? `${senderName} has cancelled their SOS. They are safe. No further action is needed.`
-          : `The emergency alert reported nearby has been cancelled. All clear.`,
-        alert_id: params.alertId,
-      };
+    const { error } = await supabase.rpc('broadcast_sos_cancelled', {
+      p_alert_id: params.alertId,
     });
-
-    const { error } = await supabase.from('notifications').insert(rows);
     if (error) {
-      console.warn('[notifySosCancelled] failed to insert notifications:', error.message);
+      console.warn('[notifySosCancelled] RPC failed:', error.message);
     }
   } catch (err) {
     console.warn('[notifySosCancelled] error:', err);

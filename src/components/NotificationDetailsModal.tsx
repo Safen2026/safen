@@ -2,7 +2,7 @@ import { customAlert } from '../utils/customAlert';
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import {
   View, Text, StyleSheet, Modal, TouchableOpacity,
-  ActivityIndicator, Image, ScrollView, Linking,
+  ActivityIndicator, Image, ScrollView,
 } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
@@ -12,7 +12,9 @@ import { supabase } from '../lib/supabase';
 import { notifyContactRequestResult, sendPingAck } from '../lib/notifications';
 import { Shadows } from '../constants/Theme';
 import { getMediaType } from '../utils/mediaUtils';
-import { openCoordinateInMaps } from '../utils/location';
+import { openCoordinateInMaps, openSafeHttpUrl } from '../utils/location';
+import { MediaList } from './history/MediaList';
+import { SnapshotList } from './history/SnapshotList';
 
 interface NotificationDetailsModalProps {
   visible: boolean;
@@ -28,82 +30,6 @@ type AlertDetails = {
   media_paths?: string[] | null;
   reporterName?: string | null;
 };
-
-// ─── Sub-Components (DRY & Reusability) ───────────────────────────────────────
-type IoniconsName = React.ComponentProps<typeof Ionicons>['name'];
-type ModalStyles = ReturnType<typeof getStyles>;
-
-type MediaListProps = {
-  items: string[];
-  label: string;
-  clipName: string;
-  icon: IoniconsName;
-  color: string;
-  onOpen: (url: string) => void;
-  styles: ModalStyles;
-};
-
-const MediaList = React.memo(({ items, label, clipName, icon, color, onOpen, styles }: MediaListProps) => {
-  if (items.length === 0) return null;
-  return (
-    <View style={styles.mediaGroup}>
-      <Text style={styles.mediaGroupLabel}>{label}</Text>
-      <View style={styles.mediaList}>
-        {items.map((url, i) => (
-          <TouchableOpacity
-            key={`${clipName}-${i}`}
-            style={styles.mediaFileRow}
-            onPress={() => onOpen(url)}
-            activeOpacity={0.7}
-            accessibilityRole="button"
-            accessibilityLabel={`Play ${clipName} ${i + 1}`}
-          >
-            <View style={[styles.mediaFileIcon, { backgroundColor: color + '18' }]}>
-              <Ionicons name={icon} size={20} color={color} />
-            </View>
-            <View style={styles.mediaFileInfo}>
-              <Text style={styles.mediaFileName}>{clipName} {i + 1}</Text>
-              <Text style={styles.mediaFileHint}>Tap to play</Text>
-            </View>
-            <Ionicons name="play-circle-outline" size={24} color={color} />
-          </TouchableOpacity>
-        ))}
-      </View>
-    </View>
-  );
-});
-MediaList.displayName = 'MediaList';
-
-type SnapshotListProps = {
-  images: string[];
-  label: string;
-  onExpand: (url: string) => void;
-  styles: ModalStyles;
-};
-
-const SnapshotList = React.memo(({ images, label, onExpand, styles }: SnapshotListProps) => {
-  if (images.length === 0) return null;
-  return (
-    <View style={styles.mediaGroup}>
-      <Text style={styles.mediaGroupLabel}>{label}</Text>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.imageRow}>
-        {images.map((uri, i) => (
-          <TouchableOpacity
-            key={`img-${i}`}
-            activeOpacity={0.8}
-            onPress={() => onExpand(uri)}
-            accessibilityRole="button"
-            accessibilityLabel={`View image ${i + 1}`}
-          >
-            <Image source={{ uri }} style={styles.thumbnail} resizeMode="cover" />
-          </TouchableOpacity>
-        ))}
-      </ScrollView>
-    </View>
-  );
-});
-SnapshotList.displayName = 'SnapshotList';
-
 
 // ─── Main Component ───────────────────────────────────────────────────────────
 const NotificationDetailsModalComponent = ({
@@ -183,31 +109,39 @@ const NotificationDetailsModalComponent = ({
       notification.type === 'fire' ||
       (notification.type === 'report' && !!notification.report_id);
     if (needsFetch) {
-      doFetch(notification, false);
+      void doFetch(notification, false);
     }
-  }, [visible, notification?.id, doFetch]); 
+  }, [visible, notification?.id, notification?.type, notification?.report_id, doFetch]);
 
   const handleRefresh = useCallback(() => {
-    if (notificationRef.current) doFetch(notificationRef.current, true);
+    if (notificationRef.current) void doFetch(notificationRef.current, true);
   }, [doFetch]);
 
   const handleAction = useCallback(async (action: 'accepted' | 'declined') => {
     if (!notification || notification.type !== 'contact_added' || !notification.sender_id) return;
-    // Accept/decline any contact_added notification where we have a sender — not just those titled 'Contact Request'
-    // The 'Contact Request' title comes from sendContactRequest(); notifyContactAdded() uses a different title but same action.
     setLoading(true);
     try {
-      const { data: { user } } = await supabase.auth.getUser();
+      const { data: { session } } = await supabase.auth.getSession();
+      const user = session?.user;
       if (user) {
-        if (action === 'declined') {
-          await supabase.from('emergency_contacts').delete().eq('user_id', notification.sender_id).eq('contact_user_id', user.id);
-          const fullName = user.user_metadata?.full_name || user.user_metadata?.first_name || 'A user';
-          await notifyContactRequestResult(notification.sender_id, fullName, 'rejected');
-        } else {
-          await supabase.from('emergency_contacts').update({ status: 'accepted' }).eq('user_id', notification.sender_id).eq('contact_user_id', user.id);
-          const fullName = user.user_metadata?.full_name || user.user_metadata?.first_name || 'A user';
-          await notifyContactRequestResult(notification.sender_id, fullName, 'accepted');
+        const { error: rpcErr } = await supabase.rpc('respond_to_contact_request', {
+          p_sender_id: notification.sender_id,
+          p_action: action,
+        });
+        if (rpcErr) {
+          throw rpcErr;
         }
+        const { data: profile } = await supabase
+          .from('profiles')
+          .select('full_name')
+          .eq('id', user.id)
+          .maybeSingle();
+        const fullName = profile?.full_name?.trim() || 'A Safen user';
+        await notifyContactRequestResult(
+          notification.sender_id,
+          fullName,
+          action === 'accepted' ? 'accepted' : 'rejected',
+        );
         await supabase.from('notifications').delete().eq('id', notification.id);
         onStatusChange?.();
         onClose();
@@ -269,23 +203,15 @@ const NotificationDetailsModalComponent = ({
   }, [notification, onClose, onStatusChange]);
 
   const handleOpenMedia = useCallback(async (url: string) => {
-    try {
-      // SECURITY FIX: Prevent malicious deep links (e.g. javascript:, file:)
-      const lowerUrl = url.toLowerCase();
-      if (!lowerUrl.startsWith('http://') && !lowerUrl.startsWith('https://')) {
-        customAlert('Security Alert', 'This media link is not secure and cannot be opened.');
-        return;
-      }
-      
-      const canOpen = await Linking.canOpenURL(url);
-      if (canOpen) await Linking.openURL(url);
-      else customAlert('Cannot Open', 'Your device cannot open this media file.');
-    } catch {
-      customAlert('Error', 'Failed to open the media file.');
-    }
+    await openSafeHttpUrl(
+      url,
+      () => customAlert('Security Alert', 'This media link is not secure and cannot be opened.'),
+      () => customAlert('Cannot Open', 'Your device cannot open this media file.'),
+    );
   }, []);
 
-  // Performance Fix: Memoize heavy media filtering
+  const handleCloseExpandedImage = useCallback(() => setExpandedImage(null), []);
+
   const { images, videos, audios } = useMemo(() => {
     const mediaPaths = details?.media_paths ?? [];
     const imgs: string[] = [];
@@ -403,18 +329,18 @@ const NotificationDetailsModalComponent = ({
                   </View>
                 )}
 
-                <MediaList items={videos} label={`📹 Video (${videos.length})`} clipName="Video Clip" icon="videocam" color="#2563EB" onOpen={handleOpenMedia} styles={styles} />
-                <MediaList items={audios} label={`🎙️ Audio (${audios.length} clip${audios.length > 1 ? 's' : ''})`} clipName="Audio Clip" icon="mic" color="#EA580C" onOpen={handleOpenMedia} styles={styles} />
-                <SnapshotList images={images} label={`📷 Snapshots (${images.length})`} onExpand={setExpandedImage} styles={styles} />
+                <MediaList items={videos} label={`📹 Video (${videos.length})`} clipName="Video Clip" iconName="videocam" color="#2563EB" onOpen={handleOpenMedia} />
+                <MediaList items={audios} label={`🎙️ Audio (${audios.length} clip${audios.length > 1 ? 's' : ''})`} clipName="Audio Clip" iconName="mic" color="#EA580C" onOpen={handleOpenMedia} />
+                <SnapshotList images={images} label={`📷 Snapshots (${images.length})`} onExpand={setExpandedImage} />
               </View>
             )}
 
             {/* Report media */}
-            {notification.type === 'report' && !loading && (videos.length > 0 || audios.length > 0 || images.length > 0) && (
+            {notification.type === 'report' && !loading && hasEvidence && (
               <View style={styles.evidenceSection}>
-                <MediaList items={videos} label={`📹 Video (${videos.length})`} clipName="Video Clip" icon="videocam" color="#2563EB" onOpen={handleOpenMedia} styles={styles} />
-                <MediaList items={audios} label={`🎙️ Audio (${audios.length} clip${audios.length > 1 ? 's' : ''})`} clipName="Audio Clip" icon="mic" color="#EA580C" onOpen={handleOpenMedia} styles={styles} />
-                <SnapshotList images={images} label="📎 Attached Photos" onExpand={setExpandedImage} styles={styles} />
+                <MediaList items={videos} label={`📹 Video (${videos.length})`} clipName="Video Clip" iconName="videocam" color="#2563EB" onOpen={handleOpenMedia} />
+                <MediaList items={audios} label={`🎙️ Audio (${audios.length} clip${audios.length > 1 ? 's' : ''})`} clipName="Audio Clip" iconName="mic" color="#EA580C" onOpen={handleOpenMedia} />
+                <SnapshotList images={images} label="📎 Attached Photos" onExpand={setExpandedImage} />
               </View>
             )}
 
@@ -452,7 +378,6 @@ const NotificationDetailsModalComponent = ({
                     <Text style={styles.btnTextDark}>Dismiss</Text>
                   </TouchableOpacity>
                 </>
-
               ) : (
                 <TouchableOpacity
                   style={[styles.actionBtn, styles.mapBtn, !hasLocation && styles.disabledBtn]}
@@ -470,9 +395,9 @@ const NotificationDetailsModalComponent = ({
       </View>
 
       {/* Full-screen image viewer */}
-      <Modal visible={!!expandedImage} transparent animationType="fade" onRequestClose={() => setExpandedImage(null)}>
+      <Modal visible={!!expandedImage} transparent animationType="fade" onRequestClose={handleCloseExpandedImage}>
         <View style={styles.imageViewer}>
-          <TouchableOpacity style={styles.imageViewerClose} onPress={() => setExpandedImage(null)} accessibilityRole="button" accessibilityLabel="Close image">
+          <TouchableOpacity style={styles.imageViewerClose} onPress={handleCloseExpandedImage} accessibilityRole="button" accessibilityLabel="Close image">
             <Ionicons name="close" size={30} color="#fff" />
           </TouchableOpacity>
           {expandedImage ? <Image source={{ uri: expandedImage }} style={styles.imageViewerImg} resizeMode="contain" /> : null}
@@ -514,18 +439,6 @@ const getStyles = (colors: ThemeColors) => StyleSheet.create({
   noEvidenceBox: { alignItems: 'center', padding: 24, gap: 8 },
   noEvidenceTitle: { fontSize: 14, fontWeight: '700', color: colors.text.primary },
   noEvidenceBody: { fontSize: 13, color: colors.text.secondary, textAlign: 'center', lineHeight: 18 },
-
-  // Media
-  mediaGroup: { paddingHorizontal: 14, paddingVertical: 12, borderTopWidth: 1, borderTopColor: colors.border + '80' },
-  mediaGroupLabel: { fontSize: 13, fontWeight: '700', color: colors.text.primary, marginBottom: 10 },
-  mediaList: { gap: 8 },
-  mediaFileRow: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: colors.background, borderRadius: 10, padding: 12 },
-  mediaFileIcon: { width: 40, height: 40, borderRadius: 10, justifyContent: 'center', alignItems: 'center' },
-  mediaFileInfo: { flex: 1 },
-  mediaFileName: { fontSize: 14, fontWeight: '600', color: colors.text.primary },
-  mediaFileHint: { fontSize: 12, color: colors.text.secondary, marginTop: 2 },
-  imageRow: { gap: 8 },
-  thumbnail: { width: 112, height: 112, borderRadius: 10, backgroundColor: colors.border },
 
   // Actions
   actions: { flexDirection: 'row', gap: 10, marginTop: 4, flexWrap: 'wrap' },

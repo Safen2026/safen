@@ -2,6 +2,36 @@ import * as Location from 'expo-location';
 import { Linking, Platform } from 'react-native';
 
 /**
+ * Validates that a URL uses http:// or https:// before handing it to Linking,
+ * preventing dangerous scheme injection (e.g. javascript:, file:), then opens it.
+ */
+export async function openSafeHttpUrl(
+  url: string,
+  onInvalidScheme?: () => void,
+  onOpenError?: () => void,
+): Promise<boolean> {
+  const trimmed = url.trim();
+  const lower = trimmed.toLowerCase();
+  if (!lower.startsWith('http://') && !lower.startsWith('https://')) {
+    onInvalidScheme?.();
+    return false;
+  }
+
+  try {
+    const canOpen = await Linking.canOpenURL(trimmed);
+    if (canOpen) {
+      await Linking.openURL(trimmed);
+      return true;
+    }
+    onOpenError?.();
+    return false;
+  } catch {
+    onOpenError?.();
+    return false;
+  }
+}
+
+/**
  * Opens the device's native maps app (Google Maps on Android, Apple Maps on iOS)
  * with a pin dropped at the given coordinates and an optional label.
  */

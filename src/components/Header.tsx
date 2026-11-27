@@ -13,13 +13,14 @@ import { NotificationDetailsModal } from './NotificationDetailsModal';
 import { NotificationCard } from './NotificationCard';
 import { useNotifications, AppNotification } from '../hooks/useNotifications';
 import { supabase } from '../lib/supabase';
+import { contactEvents } from '../lib/events';
 import { sendSosAcknowledgement, notifyContactRequestResult, type SosAckResponse } from '../lib/notifications';
 
 const HeaderComponent = () => {
   const { colors } = useTheme();
   const styles = useMemo(() => getStyles(colors), [colors]);
 
-  const { notifications, loading: notificationsLoading, unreadCount, markAllRead, removeNotification } = useNotifications();
+  const { notifications, loading: notificationsLoading, unreadCount, markAllRead, removeNotification, refetch } = useNotifications();
 
   const handleContactResponse = useCallback(async (notification: AppNotification, action: 'accepted' | 'declined') => {
     // Use getSession() — project convention for reading auth state.
@@ -115,6 +116,11 @@ const HeaderComponent = () => {
   const handleCloseNotificationDetails = useCallback(() => {
     setSelectedNotification(null);
   }, []);
+
+  const handleNotificationStatusChange = useCallback(() => {
+    contactEvents.emitRefresh();
+    void refetch();
+  }, [refetch]);
 
   const groupedNotifications = useMemo(() => {
     const groups = {
@@ -254,6 +260,7 @@ const HeaderComponent = () => {
             visible={!!selectedNotification}
             notification={notifications.find(n => n.id === selectedNotification?.id) || selectedNotification}
             onClose={handleCloseNotificationDetails}
+            onStatusChange={handleNotificationStatusChange}
           />
           </SafeAreaView>
         )}
