@@ -50,6 +50,8 @@ safen/
 1. Clone the repository and install dependencies:
    ```bash
    npm install
+   npx expo run:ios --device
+   open ios/Safen.xcworkspace
    ```
 2. Set up your `.env` with the required Supabase keys.
 3. Start the Expo development server:
