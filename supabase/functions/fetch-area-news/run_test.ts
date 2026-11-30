@@ -1,7 +1,13 @@
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import type { GazetteerTables } from "../_shared/gazetteer.ts";
 import type { NewsItemInsert } from "./build.ts";
-import { AREA_FETCH_TTL_SECONDS, runAreaFetch, type RunDeps } from "./run.ts";
+import {
+  AREA_FETCH_TTL_SECONDS,
+  cachedLoader,
+  GAZETTEER_TTL_MS,
+  runAreaFetch,
+  type RunDeps,
+} from "./run.ts";
 
 const tables: GazetteerTables = {
   states: [
@@ -158,4 +164,42 @@ Deno.test("lga placement wins over state placement regardless of claim order", a
   assertEquals(f.upserts.length, 1);
   assertEquals(f.upserts[0].length, 1);
   assertEquals(f.upserts[0][0].lga_code, "LA-ikeja");
+});
+
+Deno.test("cachedLoader reuses the same object within the TTL and reloads after", async () => {
+  let clock = 0;
+  let loads = 0;
+  const load = cachedLoader(() => {
+    loads++;
+    return Promise.resolve({ ...tables });
+  }, GAZETTEER_TTL_MS, () => clock);
+
+  const first = await load();
+  clock = GAZETTEER_TTL_MS - 1;
+  const second = await load();
+  assertEquals(loads, 1);
+  assert(first === second, "same object within TTL");
+
+  clock = GAZETTEER_TTL_MS;
+  const third = await load();
+  assertEquals(loads, 2);
+  assert(third !== first, "fresh object after TTL");
+  assertEquals(GAZETTEER_TTL_MS, 6 * 60 * 60 * 1000);
+});
+
+Deno.test("cachedLoader does not cache a failed load", async () => {
+  let loads = 0;
+  const load = cachedLoader(() => {
+    loads++;
+    return loads === 1 ? Promise.reject(new Error("db down")) : Promise.resolve(tables);
+  }, GAZETTEER_TTL_MS, () => 0);
+  let threw = false;
+  try {
+    await load();
+  } catch {
+    threw = true;
+  }
+  assert(threw);
+  assert((await load()) === tables);
+  assertEquals(loads, 2);
 });

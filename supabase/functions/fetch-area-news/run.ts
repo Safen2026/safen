@@ -10,6 +10,26 @@ import {
 
 export const AREA_FETCH_TTL_SECONDS = 900;
 export const MAX_CONSECUTIVE_FAILURES = 48;
+export const GAZETTEER_TTL_MS = 6 * 60 * 60 * 1000;
+
+/**
+ * Wraps a loader so a warm isolate reuses the same result object for `ttlMs`.
+ * Reusing the object lets the gazetteer's WeakMap compile cache hit across
+ * requests. A failed load is not cached.
+ */
+export function cachedLoader<T>(
+  load: () => Promise<T>,
+  ttlMs: number,
+  nowMs: () => number = Date.now,
+): () => Promise<T> {
+  let cached: { value: T; at: number } | null = null;
+  return async () => {
+    if (cached && nowMs() - cached.at < ttlMs) return cached.value;
+    const value = await load();
+    cached = { value, at: nowMs() };
+    return value;
+  };
+}
 
 export interface OutletRow {
   id: string;

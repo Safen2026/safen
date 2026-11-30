@@ -1,9 +1,35 @@
 import { createClient } from "@supabase/supabase-js";
 import { fetchFeedText } from "../_shared/fetchFeed.ts";
-import { MAX_CONSECUTIVE_FAILURES, type OutletRow, runAreaFetch, type RunDeps } from "./run.ts";
+import type { GazetteerTables } from "../_shared/gazetteer.ts";
+import {
+  cachedLoader,
+  GAZETTEER_TTL_MS,
+  MAX_CONSECUTIVE_FAILURES,
+  type OutletRow,
+  runAreaFetch,
+  type RunDeps,
+} from "./run.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+
+const db = createClient(SUPABASE_URL, SERVICE_ROLE_KEY);
+
+// Module scope: a warm isolate reuses the tables, so the compiled matcher is reused too.
+const loadGazetteer = cachedLoader(async (): Promise<GazetteerTables> => {
+  const [statesRes, lgasRes, aliasRes] = await Promise.all([
+    db.from("ng_states").select("code, name"),
+    db.from("ng_lgas").select("code, state_code, name"),
+    db.from("ng_place_aliases").select("alias_norm, state_code, lga_code"),
+  ]);
+  const err = statesRes.error ?? lgasRes.error ?? aliasRes.error;
+  if (err) throw err;
+  return {
+    states: statesRes.data ?? [],
+    lgas: lgasRes.data ?? [],
+    aliases: aliasRes.data ?? [],
+  };
+}, GAZETTEER_TTL_MS);
 
 Deno.serve(async (req) => {
   let body: { stateCode?: unknown; lgaCode?: unknown };
@@ -14,23 +40,8 @@ Deno.serve(async (req) => {
     return new Response("invalid json", { status: 400 });
   }
 
-  const db = createClient(SUPABASE_URL, SERVICE_ROLE_KEY);
-
   const deps: RunDeps = {
-    async loadGazetteer() {
-      const [statesRes, lgasRes, aliasRes] = await Promise.all([
-        db.from("ng_states").select("code, name"),
-        db.from("ng_lgas").select("code, state_code, name"),
-        db.from("ng_place_aliases").select("alias_norm, state_code, lga_code"),
-      ]);
-      const err = statesRes.error ?? lgasRes.error ?? aliasRes.error;
-      if (err) throw err;
-      return {
-        states: statesRes.data ?? [],
-        lgas: lgasRes.data ?? [],
-        aliases: aliasRes.data ?? [],
-      };
-    },
+    loadGazetteer,
 
     async claim(key, ttlSeconds) {
       const { data, error } = await db.rpc("claim_news_fetch", {
