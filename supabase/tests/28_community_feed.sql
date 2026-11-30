@@ -31,10 +31,23 @@ end $$;
 insert into public.reports (user_id, category, description, address, status, latitude, longitude)
 values ('00000000-0000-4000-a000-00000000000b', 'security',
         'SECRETDESC two men robbing people at the junction near the market',
-        'SECRETADDR 12 Allen Avenue', 'open', 6.6018, 3.3515);
+        'SECRETADDR 12 Allen Avenue', 'open', 6.6040, 3.3515);
 
 select set_config('t.ikeja', (select cluster_id::text from public.reports
   where description like 'SECRETDESC%'), true);
+
+-- Expected opaque per-viewer ids (computed as postgres, which can read the
+-- server-only key; clients cannot).
+create function pg_temp.cid(p_cluster uuid, p_viewer uuid) returns uuid
+language sql as $f$
+  select substr(encode(extensions.hmac(
+           p_cluster::text || ':' || p_viewer::text,
+           (select community_id_key from public.feed_secrets), 'sha256'), 'hex'), 1, 32)::uuid
+$f$;
+select set_config('t.ikeja_a', pg_temp.cid(current_setting('t.ikeja')::uuid,
+  '00000000-0000-4000-a000-00000000000a')::text, true);
+select set_config('t.ikeja_b', pg_temp.cid(current_setting('t.ikeja')::uuid,
+  '00000000-0000-4000-a000-00000000000b')::text, true);
 
 -- single report from another user appears unverified
 select set_config('request.jwt.claims',
@@ -47,7 +60,7 @@ begin
   if n <> 1 then raise exception 'single report: expected 1 community row, got %', n; end if;
 
   select * into r from public.get_area_community_items(6.6018, 3.3515, 10, null);
-  if r.id <> current_setting('t.ikeja')::uuid then
+  if r.id is distinct from current_setting('t.ikeja_a')::uuid then
     raise exception 'single report: wrong cluster returned';
   end if;
   if r.source_label is distinct from 'Unverified · 1 report' then
@@ -86,10 +99,17 @@ do $$
 declare r public.feed_row;
 begin
   select * into r from public.get_area_community_items(6.6018, 3.3515, 10, null)
-   where id = current_setting('t.ikeja')::uuid;
+   where id = current_setting('t.ikeja_a')::uuid;
   if r.occurred_at is distinct from current_setting('t.b_minute')::timestamptz then
     raise exception 'own join: before joining, occurred_at was % not %',
       r.occurred_at, current_setting('t.b_minute');
+  end if;
+  -- Boundary probe: from here cell 6.60 reads "under 1 km", cell 6.61
+  -- would read "about 2 km".
+  select * into r from public.get_area_community_items(6.5918, 3.3500, 10, null)
+   where id = current_setting('t.ikeja_a')::uuid;
+  if r.summary is distinct from 'Reported by a Safen user under 1 km from you' then
+    raise exception 'own join: baseline summary from the boundary probe was %', r.summary;
   end if;
 end $$;
 reset role;
@@ -97,7 +117,7 @@ reset role;
 -- A files their own same-category report close enough to join the cluster.
 insert into public.reports (user_id, category, description, status, latitude, longitude)
 values ('00000000-0000-4000-a000-00000000000a', 'security',
-        'SECRETDESC viewer own join', 'open', 6.6019, 3.3516);
+        'SECRETDESC viewer own join', 'open', 6.6076, 3.3515);
 do $$
 begin
   if (select cluster_id from public.reports where description = 'SECRETDESC viewer own join')
@@ -113,7 +133,7 @@ do $$
 declare r public.feed_row;
 begin
   select * into r from public.get_area_community_items(6.6018, 3.3515, 10, null)
-   where id = current_setting('t.ikeja')::uuid;
+   where id = current_setting('t.ikeja_a')::uuid;
   if r.occurred_at is distinct from current_setting('t.b_minute')::timestamptz then
     raise exception 'own join: viewer''s own report moved occurred_at to % (expected %)',
       r.occurred_at, current_setting('t.b_minute');
@@ -121,11 +141,70 @@ begin
   if r.source_label is distinct from 'Unverified · 1 report' then
     raise exception 'own join: badge was %', r.source_label;
   end if;
+
+  -- Centroid oracle: the viewer's own report ~400 m away must not move the
+  -- snapped cell (the raw cluster centroid now snaps to 6.61).
+  select * into r from public.get_area_community_items(6.5918, 3.3500, 10, null)
+   where id = current_setting('t.ikeja_a')::uuid;
+  if r.summary is distinct from 'Reported by a Safen user under 1 km from you' then
+    raise exception 'own join: the viewer''s own report moved the centroid; summary was %', r.summary;
+  end if;
+
+  -- Cluster-id oracle: the viewer can read cluster_id on their own report,
+  -- and it must not match the id of any card they see.
+  if not exists (select 1 from public.reports mine
+                  where mine.user_id = '00000000-0000-4000-a000-00000000000a'
+                    and mine.cluster_id is not null) then
+    raise exception 'own join: viewer could not read their own cluster_id (test is vacuous)';
+  end if;
+  if exists (
+    select 1 from public.reports mine
+     where mine.user_id = '00000000-0000-4000-a000-00000000000a'
+       and mine.cluster_id in (
+         select c.id from public.get_area_community_items(6.6018, 3.3515, 50, null) c)
+  ) then
+    raise exception 'own join: a card id equals the viewer''s own reports.cluster_id';
+  end if;
 end $$;
 reset role;
 
 -- Remove the viewer's report so the reporter counts below stay as designed.
 delete from public.reports where description = 'SECRETDESC viewer own join';
+
+-- A rejected report joining ~400 m away must not change what A sees either.
+insert into public.reports (user_id, category, description, status, latitude, longitude)
+values ('00000000-0000-4000-a000-00000000000d', 'security',
+        'SECRETDESC rejected join', 'open', 6.6076, 3.3515);
+update public.reports set verification_status = 'rejected'
+ where description = 'SECRETDESC rejected join';
+do $$
+begin
+  if (select cluster_id from public.reports where description = 'SECRETDESC rejected join')
+     is distinct from current_setting('t.ikeja')::uuid then
+    raise exception 'rejected join: setup failed, the report did not join the cluster';
+  end if;
+end $$;
+
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-4000-a000-00000000000a","role":"authenticated"}', true);
+set local role authenticated;
+do $$
+declare r public.feed_row;
+begin
+  select * into r from public.get_area_community_items(6.5918, 3.3500, 10, null)
+   where id = current_setting('t.ikeja_a')::uuid;
+  if r.summary is distinct from 'Reported by a Safen user under 1 km from you' then
+    raise exception 'rejected join: a rejected report moved the centroid; summary was %', r.summary;
+  end if;
+  if r.source_label is distinct from 'Unverified · 1 report' then
+    raise exception 'rejected join: badge was %', r.source_label;
+  end if;
+  if r.occurred_at is distinct from current_setting('t.b_minute')::timestamptz then
+    raise exception 'rejected join: occurred_at moved to %', r.occurred_at;
+  end if;
+end $$;
+reset role;
+delete from public.reports where description = 'SECRETDESC rejected join';
 
 -- own report does not appear to its author
 select set_config('request.jwt.claims',
@@ -135,7 +214,7 @@ do $$
 declare n integer;
 begin
   select count(*) into n from public.get_area_community_items(6.6018, 3.3515, 10, null)
-   where id = current_setting('t.ikeja')::uuid;
+   where id = current_setting('t.ikeja_b')::uuid or category = 'security';
   if n <> 0 then raise exception 'own report: author saw their own report, % rows', n; end if;
 end $$;
 reset role;
@@ -168,7 +247,7 @@ do $$
 declare r public.feed_row;
 begin
   select * into r from public.get_area_community_items(6.6018, 3.3515, 10, null)
-   where id = current_setting('t.ikeja')::uuid;
+   where id = current_setting('t.ikeja_a')::uuid;
   if r.source_label is distinct from 'Unverified · 2 reports' then
     raise exception 'two reporters: source_label was %', r.source_label;
   end if;
@@ -194,7 +273,7 @@ do $$
 declare r public.feed_row;
 begin
   select * into r from public.get_area_community_items(6.6018, 3.3515, 10, null)
-   where id = current_setting('t.ikeja')::uuid;
+   where id = current_setting('t.ikeja_a')::uuid;
   if r.source_label is distinct from 'Confirmed by 5 reports' then
     raise exception 'five reporters: source_label was %', r.source_label;
   end if;
@@ -212,9 +291,18 @@ do $$
 declare r public.feed_row;
 begin
   select * into r from public.get_area_community_items(6.6018, 3.3515, 10, null)
-   where id = current_setting('t.ikeja')::uuid;
+   where category = 'security';
   if r.source_label is distinct from 'Unverified · 4 reports' then
     raise exception 'author view: expected 4 other reporters, got %', r.source_label;
+  end if;
+  -- A second viewer sees a different id for the same cluster, and neither
+  -- equals the cluster uuid.
+  if r.id is distinct from current_setting('t.ikeja_b')::uuid then
+    raise exception 'author view: id was not B''s per-viewer id';
+  end if;
+  if r.id = current_setting('t.ikeja_a')::uuid
+     or r.id = current_setting('t.ikeja')::uuid then
+    raise exception 'author view: id is shared across viewers or equals the cluster uuid';
   end if;
 end $$;
 reset role;
@@ -237,6 +325,10 @@ select set_config('t.far', (select cluster_id::text from public.reports
   where description = 'SECRETDESC far'), true);
 select set_config('t.old', (select cluster_id::text from public.reports
   where description = 'SECRETDESC old'), true);
+select set_config('t.far_a', pg_temp.cid(current_setting('t.far')::uuid,
+  '00000000-0000-4000-a000-00000000000a')::text, true);
+select set_config('t.old_a', pg_temp.cid(current_setting('t.old')::uuid,
+  '00000000-0000-4000-a000-00000000000a')::text, true);
 -- The only qualifying report is 4 days old. A rejected report (D) and the
 -- viewer's own report (A) then join it now, which bumps the cluster's
 -- last_reported_at; neither may pull it back into the 3-day window.
@@ -279,7 +371,7 @@ begin
 
   -- out of radius / too old excluded
   select count(*) into n from public.get_area_community_items(6.6018, 3.3515, 50, null)
-   where id in (current_setting('t.far')::uuid, current_setting('t.old')::uuid);
+   where id in (current_setting('t.far_a')::uuid, current_setting('t.old_a')::uuid);
   if n <> 0 then raise exception 'far/old: % excluded clusters leaked', n; end if;
 
   -- no report text, media or coordinates leak
@@ -302,6 +394,17 @@ begin
   end;
   if not denied then
     raise exception 'authenticated must get insufficient_privilege on incident_clusters';
+  end if;
+
+  -- The id key is server-only.
+  denied := false;
+  begin
+    perform 1 from public.feed_secrets limit 1;
+  exception when insufficient_privilege then
+    denied := true;
+  end;
+  if not denied then
+    raise exception 'authenticated must get insufficient_privilege on feed_secrets';
   end if;
 end $$;
 reset role;
@@ -331,6 +434,16 @@ begin
   if exists (select 1 from pg_policies
               where tablename = 'incident_clusters' and policyname = 'incident_clusters_read') then
     raise exception 'incident_clusters_read policy must be dropped';
+  end if;
+  if has_table_privilege('anon', 'public.feed_secrets', 'SELECT')
+     or has_table_privilege('authenticated', 'public.feed_secrets', 'SELECT') then
+    raise exception 'feed_secrets must not be selectable by anon/authenticated';
+  end if;
+  if (select relrowsecurity from pg_class where oid = 'public.feed_secrets'::regclass) is not true then
+    raise exception 'feed_secrets must have RLS enabled';
+  end if;
+  if exists (select 1 from pg_policies where tablename = 'feed_secrets') then
+    raise exception 'feed_secrets must have no policies';
   end if;
   if public.feed_distance_label(999) is distinct from 'under 1 km from you'
      or public.feed_distance_label(1000) is distinct from 'about 1 km from you'

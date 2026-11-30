@@ -34,33 +34,19 @@ select r.id, 'Older critical', 's', 'kidnapping', 'critical', 0.90, 'LA', 'LA-ik
        now() - interval '6 hours', 'T', 'https://t.ng/3'
 from public.news_items_raw r where r.url_hash = 'rpc-h3';
 
--- Two clusters near Ikeja: one confirmed, one not. The community half counts
--- reporters from public.reports, so each cluster gets anonymous member reports
--- (5 and 2; each anonymous report counts as one reporter). latitude is left
--- null so cluster_report() does not re-cluster them.
-insert into public.incident_clusters
-  (category, centroid_lat, centroid_lng, report_count, distinct_reporter_count,
-   last_reported_at, confirmed_at)
-values ('armed_robbery', 6.6018, 3.3515, 6, 5, now(), now());
-
-insert into public.incident_clusters
-  (category, centroid_lat, centroid_lng, report_count, distinct_reporter_count,
-   last_reported_at, confirmed_at)
-values ('kidnapping', 6.6020, 3.3520, 2, 2, now(), null);
-
+-- Two clusters near Ikeja: one confirmed, one not. The community half is
+-- derived from qualifying reports (count, time and centroid), so the clusters
+-- are built by cluster_report() from anonymous reports with coordinates:
+-- 5 and 2 reports, each anonymous report counting as one reporter.
 update public.app_settings set quality_gate_mode = 'advisory';
 
-insert into public.reports (user_id, category, description, status, cluster_id)
-select null, c.category, 'rpc test report', 'open', c.id
-from public.incident_clusters c
-cross join generate_series(1, 5) g
-where c.category = 'armed_robbery' and c.centroid_lat = 6.6018;
+insert into public.reports (user_id, category, description, status, latitude, longitude)
+select null, 'armed_robbery', 'rpc test report', 'open', 6.6018, 3.3515
+from generate_series(1, 5);
 
-insert into public.reports (user_id, category, description, status, cluster_id)
-select null, c.category, 'rpc test report', 'open', c.id
-from public.incident_clusters c
-cross join generate_series(1, 2) g
-where c.category = 'kidnapping' and c.centroid_lat = 6.6020;
+insert into public.reports (user_id, category, description, status, latitude, longitude)
+select null, 'kidnapping', 'rpc test report', 'open', 6.6020, 3.3520
+from generate_series(1, 2);
 
 do $$
 declare first_headline text; n integer; d double precision;

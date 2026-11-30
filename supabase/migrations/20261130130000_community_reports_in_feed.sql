@@ -12,8 +12,12 @@
 --     users, so it returns category, an approximate distance, a time and a
 --     badge, and nothing else: no description, media, address, exact pin or
 --     reporter identity.
---   * Distances are measured to the centroid snapped to a 0.01° grid, so
---     probing from many points cannot triangulate a reporter below the cell.
+--   * Distances are measured to the centroid of the viewer's qualifying
+--     reports, snapped to a 0.01° grid, so probing from many points cannot
+--     triangulate a reporter below the cell, and the viewer's own or rejected
+--     reports cannot move it.
+--   * Item ids are opaque per viewer (HMAC under a server-only key), so they
+--     cannot be matched against reports.cluster_id on the viewer's own rows.
 --   * incident_clusters was readable by every signed-in user, exposing each
 --     report's exact centroid. Its read policy and table grant are removed;
 --     nothing in the client or edge functions reads it directly.
@@ -30,50 +34,79 @@ $$;
 -- Reporter counts are computed per cluster from reports.cluster_id.
 create index if not exists reports_cluster_id_idx on public.reports (cluster_id);
 
+create extension if not exists pgcrypto with schema extensions;
+
+-- Server-only key for the opaque per-viewer community item ids. RLS on with
+-- no policies and no client grants: only security definer code reads it.
+create table if not exists public.feed_secrets (
+  singleton        boolean primary key default true check (singleton),
+  community_id_key text    not null
+);
+alter table public.feed_secrets enable row level security;
+revoke all on public.feed_secrets from public, anon, authenticated;
+insert into public.feed_secrets (community_id_key)
+values (encode(extensions.gen_random_bytes(32), 'hex'))
+on conflict (singleton) do nothing;
+
 create or replace function public.get_area_community_items(
   p_lat double precision, p_lng double precision,
   p_limit integer, p_before timestamptz
 ) returns setof public.feed_row
 language sql stable security definer set search_path = public as $$
-  with near as (
-    -- COMMUNITY_RADIUS_METRES = 25000, measured to the snapped centroid.
-    select c.id, c.category, g.metres
-    from public.incident_clusters c
-    cross join lateral (
-      select public.haversine_meters(
-               p_lat, p_lng,
-               round(c.centroid_lat::numeric, 2)::double precision,
-               round(c.centroid_lng::numeric, 2)::double precision) as metres
-    ) g
-    where p_lat is not null
-      and p_lng is not null
-      and g.metres <= 25000
-  ),
-  counted as (
-    -- n = distinct qualifying reporters: not rejected and not the viewer's
-    -- own. Anonymous reports (user_id null) count one each.
+  with qualified as (
+    -- Everything a viewer sees is derived ONLY from qualifying reports: not
+    -- rejected, not the viewer's own, with coordinates. Anonymous reports
+    -- (user_id null) qualify and count one each.
     --
-    -- last_at comes from the SAME qualifying reports. It deliberately does
-    -- not use incident_clusters.last_reported_at: cluster_report() bumps that
-    -- for every joining report, so a viewer filing their own same-category
-    -- reports at chosen points could watch the card time jump and locate
-    -- another reporter's cluster to within dupe_radius_meters, defeating the
-    -- grid. It would also let rejected reports keep a cluster in the window.
-    select near.*, k.n, k.last_at
-    from near
+    -- incident_clusters' own columns are deliberately not used. cluster_report()
+    -- bumps last_reported_at and averages centroid_lat/lng over EVERY joining
+    -- report, including the viewer's own and rejected ones. A viewer filing
+    -- their own same-category reports at chosen points could then watch the
+    -- card time or snapped cell move and locate another reporter to within
+    -- dupe_radius_meters, defeating the grid; rejected reports could also keep
+    -- a cluster in the window or move it.
+    select c.id, c.category, k.n, k.last_at, k.lat, k.lng
+    from public.incident_clusters c
     cross join lateral (
       select (count(distinct r.user_id)
               + count(*) filter (where r.user_id is null))::integer as n,
-             max(r.created_at) as last_at
+             max(r.created_at)  as last_at,
+             avg(r.latitude)    as lat,
+             avg(r.longitude)   as lng
       from public.reports r
-      where r.cluster_id = near.id
+      where r.cluster_id = c.id
         and r.verification_status <> 'rejected'
         and (r.user_id is null or r.user_id is distinct from auth.uid())
+        and r.latitude  is not null
+        and r.longitude is not null
     ) k
-    where k.n > 0
+    where p_lat is not null
+      and p_lng is not null
+      and k.n > 0
       -- COMMUNITY_MAX_AGE = 3 days.
       and k.last_at > now() - interval '3 days'
       and (p_before is null or date_trunc('minute', k.last_at) < p_before)
+  ),
+  counted as (
+    -- COMMUNITY_RADIUS_METRES = 25000, measured to the qualifying centroid
+    -- snapped to the 0.01° grid.
+    select q.category, q.n, q.last_at, g.metres,
+      -- Opaque per-viewer id. The cluster uuid is visible to a report's owner
+      -- through reports.cluster_id, so returning it would let a viewer test
+      -- "did my report join card X?" and place the other reporter within the
+      -- dupe radius. An HMAC under a server-only key cannot be matched back.
+      (substr(encode(extensions.hmac(
+          q.id::text || ':' || coalesce(auth.uid()::text, 'anon'),
+          (select fs.community_id_key from public.feed_secrets fs),
+          'sha256'), 'hex'), 1, 32))::uuid as id
+    from qualified q
+    cross join lateral (
+      select public.haversine_meters(
+               p_lat, p_lng,
+               round(q.lat::numeric, 2)::double precision,
+               round(q.lng::numeric, 2)::double precision) as metres
+    ) g
+    where g.metres <= 25000
   ),
   shaped as (
     select counted.*,
