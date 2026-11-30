@@ -5,6 +5,8 @@ export interface ParsedItem {
   url: string;
   summary: string;
   publishedAt: string | null;
+  /** Publisher, from Google News `<source>`; null for ordinary outlet feeds. */
+  sourceName: string | null;
 }
 
 const parser = new XMLParser({
@@ -38,6 +40,15 @@ function asArray<T>(v: T | T[] | undefined): T[] {
   return Array.isArray(v) ? v : [v];
 }
 
+// deno-lint-ignore no-explicit-any
+function readSourceName(it: any): string | null {
+  const src = it?.source;
+  const raw = typeof src === "string" ? src : src?.["#text"];
+  if (raw === undefined || raw === null) return null;
+  const name = stripHtml(String(raw));
+  return name === "" ? null : name;
+}
+
 export function parseFeed(xml: string): ParsedItem[] {
   // deno-lint-ignore no-explicit-any
   let doc: Record<string, any>;
@@ -56,11 +67,18 @@ export function parseFeed(xml: string): ParsedItem[] {
   for (const it of rssItems) {
     const url = typeof it?.link === "string" ? it.link.trim() : "";
     if (!url) continue;
+    const sourceName = readSourceName(it);
+    let title = stripHtml(String(it?.title ?? ""));
+    if (sourceName && title.endsWith(` - ${sourceName}`)) {
+      title = title.slice(0, -(sourceName.length + 3)).trim();
+    }
     out.push({
-      title: stripHtml(String(it?.title ?? "")),
+      title,
       url,
-      summary: stripHtml(String(it?.description ?? "")),
+      // Google's description is just the title re-wrapped in a link.
+      summary: sourceName ? "" : stripHtml(String(it?.description ?? "")),
       publishedAt: toIso(it?.pubDate),
+      sourceName,
     });
   }
 
@@ -74,6 +92,7 @@ export function parseFeed(xml: string): ParsedItem[] {
       url: String(url).trim(),
       summary: stripHtml(String(e?.summary ?? e?.content ?? "")),
       publishedAt: toIso(e?.updated ?? e?.published),
+      sourceName: null,
     });
   }
 
