@@ -35,6 +35,15 @@ begin
   end;
   if not dup then raise exception 'duplicate dedup_key must raise unique_violation'; end if;
 
+  -- The upsert PostgREST emits for onConflict=dedup_key must be inferable.
+  insert into public.news_items (headline, summary, category, severity, published_at,
+    source_name, source_url, dedup_key)
+  values ('h3', 's3', 'other', 'info', now(), 'P', 'https://p.ng/e', 'dk-1')
+  on conflict (dedup_key) do nothing;
+  if (select count(*) from public.news_items where dedup_key = 'dk-1') <> 1 then
+    raise exception 'on conflict (dedup_key) do nothing must leave exactly one dk-1 row';
+  end if;
+
   insert into public.news_items (raw_id, headline, summary, category, severity, confidence,
     published_at, source_name, source_url)
   values (null, 'n1', 's', 'other', 'info', null, now(), 'P', 'https://p.ng/c');

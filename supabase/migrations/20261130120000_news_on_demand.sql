@@ -12,9 +12,12 @@
 
 alter table public.news_items add column if not exists dedup_key text;
 
-create unique index if not exists news_items_dedup_key_idx
-  on public.news_items (dedup_key)
-  where dedup_key is not null;
+-- Deliberately NOT partial: PostgREST's onConflict=dedup_key emits
+-- ON CONFLICT (dedup_key), which cannot infer a partial index (42P10).
+-- NULLs stay distinct, so legacy rows with a null key never collide.
+drop index if exists public.news_items_dedup_key_idx;
+create unique index news_items_dedup_key_idx
+  on public.news_items (dedup_key);
 
 -- Rows built from parsed items have no raw row and no model confidence.
 -- The confidence check constraint passes on null already.
