@@ -12,23 +12,19 @@ const CASES: Array<[string, { category: string; severity: string } | null]> = [
   ["Coach fires back at critics", null],
   ["Striker shoots Enyimba to victory", null],
   ["Tinubu presents 2027 budget", null],
+  ["Truck crashes into shops in Ibadan", { category: "road_incident", severity: "caution" }],
+  ["Fire guts cultural centre in Abeokuta", { category: "fire", severity: "caution" }],
+  ["Flood destroys cultivated farmland in Kebbi", { category: "flood", severity: "caution" }],
+  ["Police fire tear gas on protesters", { category: "unrest_protest", severity: "caution" }],
+  ["Gunmen kill 10; police arrest two", { category: "armed_robbery", severity: "warning" }],
+  ["Coach bus crash kills 12 on Benin-Ore road", { category: "road_incident", severity: "warning" }],
+  ["Herdsmen kill 5 farmers in Benue", { category: "herder_farmer", severity: "warning" }],
+  ["Terrorists attack military base", { category: "terrorism", severity: "warning" }],
 ];
 
 Deno.test("classifies headlines as specified", () => {
   for (const [headline, expected] of CASES) {
     assertEquals(classifyByKeywords(headline), expected, headline);
-  }
-});
-
-Deno.test("sports headlines are dropped", () => {
-  for (
-    const h of [
-      "Super Eagles attack sinks Ghana",
-      "Coach fires back at critics",
-      "Striker shoots Enyimba to victory",
-    ]
-  ) {
-    assertEquals(classifyByKeywords(h), null, h);
   }
 });
 
