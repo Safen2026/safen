@@ -1,4 +1,7 @@
-import type { ResolvedLocation } from "../enrich-news/gate.ts";
+export interface ResolvedLocation {
+  state_code: string;
+  lga_code: string | null;
+}
 
 export interface GazetteerTables {
   states: { code: string; name: string }[];
@@ -61,4 +64,67 @@ export function resolveLocations(
   }
 
   return out;
+}
+
+/** Lowercase, punctuation and hyphens to single spaces, so "Eti-Osa" == "eti osa". */
+function words(s: string): string {
+  return normalisePlace(s).replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+/**
+ * Finds gazetteer places in free text (whole words/phrases only). A state
+ * matches by name or synonym. An LGA or alias matches only when its state is
+ * also mentioned or is `contextStateCode`; it then replaces that state's bare
+ * entry. Results are deduped and ordered by first appearance.
+ */
+export function matchPlaces(
+  text: string,
+  tables: GazetteerTables,
+  contextStateCode: string | null,
+): ResolvedLocation[] {
+  const haystack = ` ${words(text)} `;
+  const find = (phrase: string): number => {
+    const p = words(phrase);
+    return p ? haystack.indexOf(` ${p} `) : -1;
+  };
+
+  const stateByPhrase = new Map<string, string>();
+  for (const s of tables.states) stateByPhrase.set(words(s.name), s.code);
+  for (const [synonym, target] of Object.entries(STATE_SYNONYMS)) {
+    const code = stateByPhrase.get(words(target));
+    if (code) stateByPhrase.set(words(synonym), code);
+  }
+
+  const mentioned = new Map<string, number>(); // state code -> first position
+  for (const [phrase, code] of stateByPhrase) {
+    const pos = find(phrase);
+    if (pos < 0) continue;
+    if (!mentioned.has(code) || pos < mentioned.get(code)!) mentioned.set(code, pos);
+  }
+
+  const inScope = (stateCode: string) => mentioned.has(stateCode) || stateCode === contextStateCode;
+
+  // Where a state has an LGA/alias hit, that more specific entry wins.
+  const specific = new Map<string, { state_code: string; lga_code: string | null; pos: number }>();
+  const consider = (phrase: string, stateCode: string, lgaCode: string | null) => {
+    // "Abuja" the state is already handled above; it is not also the Abuja LGA.
+    if (stateByPhrase.has(words(phrase)) || !inScope(stateCode)) return;
+    const pos = find(phrase);
+    if (pos < 0) return;
+    const key = `${stateCode}|${lgaCode ?? ""}`;
+    const prev = specific.get(key);
+    if (!prev || pos < prev.pos) specific.set(key, { state_code: stateCode, lga_code: lgaCode, pos });
+  };
+  for (const l of tables.lgas) consider(l.name, l.state_code, l.code);
+  for (const a of tables.aliases) consider(a.alias_norm, a.state_code, a.lga_code);
+
+  const entries = [...specific.values()];
+  const withSpecific = new Set(entries.map((e) => e.state_code));
+  for (const [code, pos] of mentioned) {
+    if (!withSpecific.has(code)) entries.push({ state_code: code, lga_code: null, pos });
+  }
+
+  return entries
+    .sort((a, b) => a.pos - b.pos)
+    .map(({ state_code, lga_code }) => ({ state_code, lga_code }));
 }

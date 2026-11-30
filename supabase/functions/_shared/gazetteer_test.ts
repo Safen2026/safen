@@ -1,5 +1,5 @@
 import { assertEquals } from "jsr:@std/assert@1";
-import { type GazetteerTables, normalisePlace, resolveLocations } from "./gazetteer.ts";
+import { type GazetteerTables, matchPlaces, normalisePlace, resolveLocations } from "./gazetteer.ts";
 
 const tables: GazetteerTables = {
   states: [
@@ -7,6 +7,7 @@ const tables: GazetteerTables = {
     { code: "KN", name: "Kano" },
     { code: "KD", name: "Kaduna" },
     { code: "FC", name: "Federal Capital Territory" },
+    { code: "OY", name: "Oyo" },
   ],
   lgas: [
     { code: "LA-ikeja", state_code: "LA", name: "Ikeja" },
@@ -14,6 +15,8 @@ const tables: GazetteerTables = {
     { code: "KN-fagge", state_code: "KN", name: "Fagge" },
     { code: "KD-zaria", state_code: "KD", name: "Zaria" },
     { code: "FC-abuja", state_code: "FC", name: "Abuja" },
+    { code: "OY-surulere", state_code: "OY", name: "Surulere" },
+    { code: "LA-surulere", state_code: "LA", name: "Surulere" },
   ],
   aliases: [
     { alias_norm: "allen avenue", state_code: "LA", lga_code: "LA-ikeja" },
@@ -93,4 +96,83 @@ Deno.test("duplicate resolutions are collapsed", () => {
 
 Deno.test("an empty locations array resolves to empty", () => {
   assertEquals(resolveLocations([], tables), []);
+});
+
+Deno.test("matchPlaces: LGA plus its mentioned state resolves to the LGA only", () => {
+  assertEquals(
+    matchPlaces("Gunmen attack residents in Ikeja, Lagos", tables, null),
+    [{ state_code: "LA", lga_code: "LA-ikeja" }],
+  );
+});
+
+Deno.test("matchPlaces: a bare LGA needs the context state", () => {
+  assertEquals(matchPlaces("Robbery in Ikeja", tables, "LA"), [
+    { state_code: "LA", lga_code: "LA-ikeja" },
+  ]);
+  assertEquals(matchPlaces("Robbery in Ikeja", tables, null), []);
+  assertEquals(matchPlaces("Robbery in Ikeja", tables, "KN"), []);
+});
+
+Deno.test("matchPlaces: Abuja is the FCT state, not the Abuja LGA", () => {
+  assertEquals(matchPlaces("Flood in Abuja", tables, null), [
+    { state_code: "FC", lga_code: null },
+  ]);
+  assertEquals(matchPlaces("Flood in the FCT", tables, null), [
+    { state_code: "FC", lga_code: null },
+  ]);
+  assertEquals(matchPlaces("Protest in Federal Capital Territory", tables, null), [
+    { state_code: "FC", lga_code: null },
+  ]);
+});
+
+Deno.test("matchPlaces: context resolves an ambiguous LGA name", () => {
+  assertEquals(matchPlaces("Clash in Surulere", tables, "OY"), [
+    { state_code: "OY", lga_code: "OY-surulere" },
+  ]);
+  assertEquals(matchPlaces("Clash in Surulere", tables, "LA"), [
+    { state_code: "LA", lga_code: "LA-surulere" },
+  ]);
+  assertEquals(matchPlaces("Clash in Surulere", tables, null), []);
+});
+
+Deno.test("matchPlaces: several states, in order of first appearance", () => {
+  assertEquals(matchPlaces("Kano and Kaduna", tables, null), [
+    { state_code: "KN", lga_code: null },
+    { state_code: "KD", lga_code: null },
+  ]);
+  assertEquals(matchPlaces("Kaduna and Kano", tables, null), [
+    { state_code: "KD", lga_code: null },
+    { state_code: "KN", lga_code: null },
+  ]);
+});
+
+Deno.test("matchPlaces: whole words only", () => {
+  assertEquals(matchPlaces("Ikejaville estate", tables, "LA"), []);
+  assertEquals(matchPlaces("Lagosian traders", tables, null), []);
+});
+
+Deno.test("matchPlaces: hyphenated names match with or without the hyphen", () => {
+  assertEquals(matchPlaces("Fire in Eti-Osa, Lagos", tables, null), [
+    { state_code: "LA", lga_code: "LA-eti-osa" },
+  ]);
+  assertEquals(matchPlaces("Fire in Eti Osa", tables, "LA"), [
+    { state_code: "LA", lga_code: "LA-eti-osa" },
+  ]);
+});
+
+Deno.test("matchPlaces: aliases need state evidence and disambiguate by it", () => {
+  assertEquals(matchPlaces("Kidnap near Allen Avenue", tables, "LA"), [
+    { state_code: "LA", lga_code: "LA-ikeja" },
+  ]);
+  assertEquals(matchPlaces("Attack at Sabon Gari, Kaduna", tables, null), [
+    { state_code: "KD", lga_code: "KD-zaria" },
+  ]);
+  assertEquals(matchPlaces("Attack at Sabon Gari", tables, null), []);
+});
+
+Deno.test("matchPlaces: duplicates collapse and empty text yields nothing", () => {
+  assertEquals(matchPlaces("Lagos, Lagos and Lagos State", tables, null), [
+    { state_code: "LA", lga_code: null },
+  ]);
+  assertEquals(matchPlaces("", tables, "LA"), []);
 });

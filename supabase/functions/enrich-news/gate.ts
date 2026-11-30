@@ -1,3 +1,6 @@
+import type { ResolvedLocation } from "../_shared/gazetteer.ts";
+export type { ResolvedLocation };
+
 export const CONFIDENCE_FLOOR = 0.7;
 
 export interface Verdict {
@@ -9,11 +12,6 @@ export interface Verdict {
   summary: string;
   advice: string | null;
   confidence: number;
-}
-
-export interface ResolvedLocation {
-  state_code: string;
-  lga_code: string | null;
 }
 
 export type GateResult =
