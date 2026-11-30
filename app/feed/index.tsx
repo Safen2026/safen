@@ -1,5 +1,5 @@
 import React, { useCallback, Component, ErrorInfo } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, RefreshControl } from 'react-native';
 import { useRouter } from 'expo-router';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import * as Linking from 'expo-linking';
@@ -125,7 +125,8 @@ function FeedScreenContent() {
   const { colors } = useTheme();
   const router = useRouter();
   // We use the exact same hook as before, but with a larger limit for the dedicated screen
-  const { items, loading, isNationalOnly } = useSafetyFeed(20);
+  const { items, loading, isNationalOnly, refreshing, refresh } = useSafetyFeed(20);
+  const onRefresh = useCallback(() => { void refresh(); }, [refresh]);
 
   const handleOpen = useCallback((row: FeedRow) => {
     if (row.deep_link) void Linking.openURL(row.deep_link);
@@ -143,7 +144,10 @@ function FeedScreenContent() {
         <View style={styles.spacer} />
       </View>
 
-      <ScrollView contentContainerStyle={styles.scrollContent}>
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
+      >
         {loading && items.length === 0 && (
           <ActivityIndicator style={styles.loader} color={colors.text.secondary} />
         )}

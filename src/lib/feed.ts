@@ -82,3 +82,11 @@ export async function requestAreaNews(area: AreaRef): Promise<number> {
     if (timer) clearTimeout(timer);
   }
 }
+
+/** Resuming the app refreshes the feed at most once per minute. */
+export const RESUME_REFRESH_MIN_MS = 60_000;
+
+/** True when a resume should refresh: nothing fetched yet, or the last refresh began 60 s+ ago. */
+export function shouldRefreshOnResume(lastStartedAt: number | null, now: number): boolean {
+  return lastStartedAt === null || now - lastStartedAt >= RESUME_REFRESH_MIN_MS;
+}

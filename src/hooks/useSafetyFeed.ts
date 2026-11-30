@@ -1,7 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState, type AppStateStatus } from 'react-native';
 import * as Location from 'expo-location';
 import { matchLga, matchState } from '../lib/area';
-import { fetchAreaFeed, requestAreaNews, type AreaRef, type FeedRow } from '../lib/feed';
+import {
+  fetchAreaFeed,
+  requestAreaNews,
+  shouldRefreshOnResume,
+  type AreaRef,
+  type FeedRow,
+} from '../lib/feed';
 import { supabase } from '../lib/supabase';
 
 /**
@@ -19,6 +26,8 @@ export function useSafetyFeed(limit = 20) {
   const [isNationalOnly, setNational] = useState(false);
 
   const area = useRef<AreaRef>({ stateCode: null, lgaCode: null, lat: null, lng: null });
+  // When the last fetch began (launch or refresh); throttles refresh-on-resume.
+  const lastRefreshAt = useRef<number | null>(null);
 
   const resolveArea = useCallback(async () => {
     // Every fallback is logged: they used to be silent, which hid the fact that
@@ -76,7 +85,7 @@ export function useSafetyFeed(limit = 20) {
         }
       }
 
-      // Persist the area so the push notifier knows who is in this LGA.
+      // Record the user's last known area on their profile.
       // getSession(), never getUser() — this project has been bitten by that.
       const { data: { session } } = await supabase.auth.getSession();
       if (session?.user?.id) {
@@ -110,8 +119,10 @@ export function useSafetyFeed(limit = 20) {
   }, [limit]);
 
   const refresh = useCallback(async () => {
-    await resolveArea();
+    lastRefreshAt.current = Date.now();
+    // Set before resolving the area so the pull-to-refresh spinner stays up.
     setRefreshing(true);
+    await resolveArea();
     await requestAreaNews(area.current);
     await load('refresh');
   }, [resolveArea, load]);
@@ -129,6 +140,7 @@ export function useSafetyFeed(limit = 20) {
 
   useEffect(() => {
     let cancelled = false;
+    lastRefreshAt.current = Date.now();
     (async () => {
       await resolveArea();
       if (cancelled) return;
@@ -141,6 +153,17 @@ export function useSafetyFeed(limit = 20) {
 
     return () => { cancelled = true; };
   }, [resolveArea, load]);
+
+  // There is no Realtime and the home tab stays mounted, so refresh when the
+  // app comes back to the foreground (at most once a minute).
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (s: AppStateStatus) => {
+      if (s === 'active' && shouldRefreshOnResume(lastRefreshAt.current, Date.now())) {
+        void refresh();
+      }
+    });
+    return () => sub.remove();
+  }, [refresh]);
 
   return { items, loading, refreshing, isNationalOnly, error, refresh, loadMore };
 }
