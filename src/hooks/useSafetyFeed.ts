@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import * as Location from 'expo-location';
 import { matchLga, matchState } from '../lib/area';
-import { fetchAreaFeed, type AreaRef, type FeedRow } from '../lib/feed';
+import { fetchAreaFeed, requestAreaNews, type AreaRef, type FeedRow } from '../lib/feed';
 import { supabase } from '../lib/supabase';
 
 /**
@@ -111,6 +111,8 @@ export function useSafetyFeed(limit = 20) {
 
   const refresh = useCallback(async () => {
     await resolveArea();
+    setRefreshing(true);
+    await requestAreaNews(area.current);
     await load('refresh');
   }, [resolveArea, load]);
 
@@ -129,31 +131,15 @@ export function useSafetyFeed(limit = 20) {
     let cancelled = false;
     (async () => {
       await resolveArea();
-      if (!cancelled) await load('initial');
+      if (cancelled) return;
+      await load('initial');
+      // Cached rows are on screen; ask the server for fresh ones and reload
+      // only if it actually inserted something.
+      const inserted = await requestAreaNews(area.current);
+      if (!cancelled && inserted > 0) await load('refresh');
     })();
 
-    // Debounce the realtime reload — enrich-news can write multiple rows in quick
-    // succession; without debounce each INSERT fires a separate reload which
-    // slams slow connections and noticeably stutters the UI.
-    let reloadTimer: ReturnType<typeof setTimeout> | null = null;
-    const debouncedReload = () => {
-      if (reloadTimer) clearTimeout(reloadTimer);
-      reloadTimer = setTimeout(() => { void load('refresh'); }, 2000);
-    };
-
-    const channelId = `news_items_feed_${Math.random().toString(36).substring(7)}`;
-    const channel = supabase
-      .channel(channelId)
-      .on('postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'news_items' },
-        debouncedReload)
-      .subscribe();
-
-    return () => {
-      cancelled = true;
-      if (reloadTimer) clearTimeout(reloadTimer);
-      void supabase.removeChannel(channel);
-    };
+    return () => { cancelled = true; };
   }, [resolveArea, load]);
 
   return { items, loading, refreshing, isNationalOnly, error, refresh, loadMore };

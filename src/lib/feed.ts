@@ -43,3 +43,42 @@ export async function fetchAreaFeed(
   if (error) throw error;
   return (data ?? []) as FeedRow[];
 }
+
+/** A local smoke call took ~16s of wall time, so leave headroom above that. */
+export const REQUEST_TIMEOUT_MS = 20000;
+
+/**
+ * Asks the server to fetch fresh news for the area and returns how many rows it
+ * inserted. Never throws: any error, malformed payload or timeout is 0, so the
+ * cached feed is simply left as it is. Coordinates are deliberately not sent.
+ */
+export async function requestAreaNews(area: AreaRef): Promise<number> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const timeout = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), REQUEST_TIMEOUT_MS);
+    });
+    const call = supabase.functions
+      .invoke('fetch-area-news', {
+        body: { stateCode: area.stateCode, lgaCode: area.lgaCode },
+      })
+      .then((r) => r as { data: unknown; error: unknown });
+
+    const res = await Promise.race([call, timeout]);
+    if (!res) {
+      console.warn('[feed] fetch-area-news timed out');
+      return 0;
+    }
+    if (res.error) {
+      console.warn('[feed] fetch-area-news failed', res.error);
+      return 0;
+    }
+    const inserted = (res.data as { inserted?: unknown } | null)?.inserted;
+    return typeof inserted === 'number' && Number.isFinite(inserted) ? inserted : 0;
+  } catch (e) {
+    console.warn('[feed] fetch-area-news threw', e);
+    return 0;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
