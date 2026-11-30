@@ -8,6 +8,8 @@ const tables: GazetteerTables = {
     { code: "KD", name: "Kaduna" },
     { code: "FC", name: "Federal Capital Territory" },
     { code: "OY", name: "Oyo" },
+    { code: "NI", name: "Niger" },
+    { code: "DE", name: "Delta" },
   ],
   lgas: [
     { code: "LA-ikeja", state_code: "LA", name: "Ikeja" },
@@ -175,4 +177,37 @@ Deno.test("matchPlaces: duplicates collapse and empty text yields nothing", () =
     { state_code: "LA", lga_code: null },
   ]);
   assertEquals(matchPlaces("", tables, "LA"), []);
+});
+
+Deno.test("matchPlaces: context never contradicts a state named in the text", () => {
+  assertEquals(matchPlaces("Clash in Surulere, Lagos", tables, "OY"), [
+    { state_code: "LA", lga_code: "LA-surulere" },
+  ]);
+  assertEquals(matchPlaces("Clash in Surulere", tables, "OY"), [
+    { state_code: "OY", lga_code: "OY-surulere" },
+  ]);
+});
+
+Deno.test("matchPlaces: a phrase fitting several mentioned states is dropped", () => {
+  assertEquals(matchPlaces("Sabon Gari tension between Kano and Kaduna", tables, null), [
+    { state_code: "KN", lga_code: null },
+    { state_code: "KD", lga_code: null },
+  ]);
+  assertEquals(matchPlaces("Clash in Surulere, Lagos and Oyo", tables, null), [
+    { state_code: "LA", lga_code: null },
+    { state_code: "OY", lga_code: null },
+  ]);
+});
+
+Deno.test("matchPlaces: phrases that merely contain a state name are not places", () => {
+  assertEquals(matchPlaces("Militants attack pipeline in Niger Delta", tables, null), []);
+  assertEquals(matchPlaces("Flood in Republic of Niger", tables, null), []);
+  assertEquals(matchPlaces("Niger Republic border closed", tables, null), []);
+  assertEquals(matchPlaces("Boat capsizes on River Niger", tables, null), []);
+  assertEquals(matchPlaces("Bandits attack Minna, Niger State", tables, null), [
+    { state_code: "NI", lga_code: null },
+  ]);
+  assertEquals(matchPlaces("Niger Delta militants raid Niger State", tables, null), [
+    { state_code: "NI", lga_code: null },
+  ]);
 });

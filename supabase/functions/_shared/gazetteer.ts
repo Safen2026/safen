@@ -66,6 +66,8 @@ export function resolveLocations(
   return out;
 }
 
+const NOT_PLACES = ["niger delta", "republic of niger", "niger republic", "river niger"];
+
 /** Lowercase, punctuation and hyphens to single spaces, so "Eti-Osa" == "eti osa". */
 function words(s: string): string {
   return normalisePlace(s).replace(/[^a-z0-9]+/g, " ").trim();
@@ -82,7 +84,9 @@ export function matchPlaces(
   tables: GazetteerTables,
   contextStateCode: string | null,
 ): ResolvedLocation[] {
-  const haystack = ` ${words(text)} `;
+  // Common phrases that contain a state name but do not refer to that state.
+  let haystack = ` ${words(text)} `;
+  for (const p of NOT_PLACES) haystack = haystack.replaceAll(` ${p} `, "  ");
   const find = (phrase: string): number => {
     const p = words(phrase);
     return p ? haystack.indexOf(` ${p} `) : -1;
@@ -102,21 +106,35 @@ export function matchPlaces(
     if (!mentioned.has(code) || pos < mentioned.get(code)!) mentioned.set(code, pos);
   }
 
-  const inScope = (stateCode: string) => mentioned.has(stateCode) || stateCode === contextStateCode;
+  // The context state is only a fallback: text that names a state is never
+  // second-guessed by it.
+  const inScope = (stateCode: string) =>
+    mentioned.size > 0 ? mentioned.has(stateCode) : stateCode === contextStateCode;
 
-  // Where a state has an LGA/alias hit, that more specific entry wins.
-  const specific = new Map<string, { state_code: string; lga_code: string | null; pos: number }>();
+  const hits: { phrase: string; state_code: string; lga_code: string | null; pos: number }[] = [];
   const consider = (phrase: string, stateCode: string, lgaCode: string | null) => {
     // "Abuja" the state is already handled above; it is not also the Abuja LGA.
     if (stateByPhrase.has(words(phrase)) || !inScope(stateCode)) return;
     const pos = find(phrase);
-    if (pos < 0) return;
-    const key = `${stateCode}|${lgaCode ?? ""}`;
-    const prev = specific.get(key);
-    if (!prev || pos < prev.pos) specific.set(key, { state_code: stateCode, lga_code: lgaCode, pos });
+    if (pos >= 0) hits.push({ phrase: words(phrase), state_code: stateCode, lga_code: lgaCode, pos });
   };
   for (const l of tables.lgas) consider(l.name, l.state_code, l.code);
   for (const a of tables.aliases) consider(a.alias_norm, a.state_code, a.lga_code);
+
+  // A phrase that fits LGAs in more than one in-scope state is ambiguous: never guess.
+  const statesByPhrase = new Map<string, Set<string>>();
+  for (const h of hits) {
+    statesByPhrase.set(h.phrase, (statesByPhrase.get(h.phrase) ?? new Set()).add(h.state_code));
+  }
+
+  // Where a state has an LGA/alias hit, that more specific entry wins.
+  const specific = new Map<string, { state_code: string; lga_code: string | null; pos: number }>();
+  for (const h of hits) {
+    if (statesByPhrase.get(h.phrase)!.size > 1) continue;
+    const key = `${h.state_code}|${h.lga_code ?? ""}`;
+    const prev = specific.get(key);
+    if (!prev || h.pos < prev.pos) specific.set(key, h);
+  }
 
   const entries = [...specific.values()];
   const withSpecific = new Set(entries.map((e) => e.state_code));
