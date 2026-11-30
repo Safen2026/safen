@@ -114,6 +114,27 @@ begin
 end $$;
 reset role;
 
+-- The score must not leak the exact report time: it is recomputable from the
+-- minute-truncated occurred_at alone. Mirrors the RPC's formula; the snapped
+-- qualifying centroid is (6.60, 3.35).
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-4000-a000-00000000000a","role":"authenticated"}', true);
+set local role authenticated;
+do $$
+declare r public.feed_row; expected double precision;
+begin
+  select * into r from public.get_area_community_items(6.6018, 3.3515, 10, null)
+   where id = current_setting('t.ikeja_a')::uuid;
+  expected := public.feed_severity_weight(r.severity)
+    * public.feed_recency_decay(r.occurred_at)
+    * public.feed_distance_weight(public.haversine_meters(6.6018, 3.3515, 6.60, 3.35));
+  if abs(r.score - expected) > 1e-12 then
+    raise exception 'score leaks sub-minute time: got %, expected % from occurred_at %',
+      r.score, expected, r.occurred_at;
+  end if;
+end $$;
+reset role;
+
 -- A files their own same-category report close enough to join the cluster.
 insert into public.reports (user_id, category, description, status, latitude, longitude)
 values ('00000000-0000-4000-a000-00000000000a', 'security',

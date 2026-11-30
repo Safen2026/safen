@@ -82,6 +82,12 @@ language sql stable security definer set search_path = public as $$
     ) k
     where p_lat is not null
       and p_lng is not null
+      -- Prefilter before the per-cluster aggregate so old clusters are never
+      -- scanned. Safe: cluster_report() sets last_reported_at whenever a report
+      -- joins, so it is always at or after the newest qualifying report's
+      -- created_at, and no cluster passing the k.last_at check below is lost.
+      -- It only narrows the candidate set; nothing viewer-visible reads it.
+      and c.last_reported_at >= now() - interval '3 days'
       and k.n > 0
       -- COMMUNITY_MAX_AGE = 3 days.
       and k.last_at > now() - interval '3 days'
@@ -147,7 +153,8 @@ language sql stable security definer set search_path = public as $$
     end,
     null::text,
     public.feed_severity_weight(s.sev)
-      * public.feed_recency_decay(s.last_at)
+      -- Minute-truncated like occurred_at, so the score cannot leak the exact time.
+      * public.feed_recency_decay(date_trunc('minute', s.last_at))
       * public.feed_distance_weight(s.metres)
   from shaped s
   cross join public.current_settings() cfg
