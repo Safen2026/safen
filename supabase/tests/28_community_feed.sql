@@ -65,8 +65,67 @@ begin
   if r.kind is distinct from 'community' then
     raise exception 'single report: kind was %', r.kind;
   end if;
+  -- occurred_at is minute-truncated.
+  if extract(second from r.occurred_at) <> 0 then
+    raise exception 'occurred_at must have zero seconds, got %', r.occurred_at;
+  end if;
 end $$;
 reset role;
+
+-- The viewer's own joining report must not move the card time. Age B's
+-- report by 10 minutes so a bump to now() would be visible at minute grain.
+update public.reports set created_at = now() - interval '10 minutes'
+ where description like 'SECRETDESC two men%';
+select set_config('t.b_minute', (select date_trunc('minute', created_at)::text
+  from public.reports where description like 'SECRETDESC two men%'), true);
+
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-4000-a000-00000000000a","role":"authenticated"}', true);
+set local role authenticated;
+do $$
+declare r public.feed_row;
+begin
+  select * into r from public.get_area_community_items(6.6018, 3.3515, 10, null)
+   where id = current_setting('t.ikeja')::uuid;
+  if r.occurred_at is distinct from current_setting('t.b_minute')::timestamptz then
+    raise exception 'own join: before joining, occurred_at was % not %',
+      r.occurred_at, current_setting('t.b_minute');
+  end if;
+end $$;
+reset role;
+
+-- A files their own same-category report close enough to join the cluster.
+insert into public.reports (user_id, category, description, status, latitude, longitude)
+values ('00000000-0000-4000-a000-00000000000a', 'security',
+        'SECRETDESC viewer own join', 'open', 6.6019, 3.3516);
+do $$
+begin
+  if (select cluster_id from public.reports where description = 'SECRETDESC viewer own join')
+     is distinct from current_setting('t.ikeja')::uuid then
+    raise exception 'own join: setup failed, the viewer report did not join the cluster';
+  end if;
+end $$;
+
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-4000-a000-00000000000a","role":"authenticated"}', true);
+set local role authenticated;
+do $$
+declare r public.feed_row;
+begin
+  select * into r from public.get_area_community_items(6.6018, 3.3515, 10, null)
+   where id = current_setting('t.ikeja')::uuid;
+  if r.occurred_at is distinct from current_setting('t.b_minute')::timestamptz then
+    raise exception 'own join: viewer''s own report moved occurred_at to % (expected %)',
+      r.occurred_at, current_setting('t.b_minute');
+  end if;
+  if r.source_label is distinct from 'Unverified · 1 report' then
+    raise exception 'own join: badge was %', r.source_label;
+  end if;
+end $$;
+reset role;
+
+-- Remove the viewer's report so the reporter counts below stay as designed.
+delete from public.reports where description = 'SECRETDESC viewer own join';
 
 -- own report does not appear to its author
 select set_config('request.jwt.claims',
@@ -178,8 +237,28 @@ select set_config('t.far', (select cluster_id::text from public.reports
   where description = 'SECRETDESC far'), true);
 select set_config('t.old', (select cluster_id::text from public.reports
   where description = 'SECRETDESC old'), true);
-update public.incident_clusters set last_reported_at = now() - interval '4 days'
- where id = current_setting('t.old')::uuid;
+-- The only qualifying report is 4 days old. A rejected report (D) and the
+-- viewer's own report (A) then join it now, which bumps the cluster's
+-- last_reported_at; neither may pull it back into the 3-day window.
+update public.reports set created_at = now() - interval '4 days'
+ where description = 'SECRETDESC old';
+insert into public.reports (user_id, category, description, status, latitude, longitude)
+values
+  ('00000000-0000-4000-a000-00000000000d', 'security', 'SECRETDESC old rejected', 'open', 6.5501, 3.3516),
+  ('00000000-0000-4000-a000-00000000000a', 'security', 'SECRETDESC old own',      'open', 6.5502, 3.3514);
+update public.reports set verification_status = 'rejected'
+ where description = 'SECRETDESC old rejected';
+do $$
+begin
+  if (select count(*) from public.reports
+       where cluster_id = current_setting('t.old')::uuid) <> 3 then
+    raise exception 'old cluster: setup failed, the recent reports did not join it';
+  end if;
+  if (select last_reported_at from public.incident_clusters
+       where id = current_setting('t.old')::uuid) < now() - interval '1 hour' then
+    raise exception 'old cluster: setup failed, last_reported_at was not bumped';
+  end if;
+end $$;
 
 select set_config('request.jwt.claims',
   '{"sub":"00000000-0000-4000-a000-00000000000a","role":"authenticated"}', true);

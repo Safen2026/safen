@@ -36,8 +36,8 @@ create or replace function public.get_area_community_items(
 ) returns setof public.feed_row
 language sql stable security definer set search_path = public as $$
   with near as (
-    -- COMMUNITY_MAX_AGE = 3 days, COMMUNITY_RADIUS_METRES = 25000.
-    select c.id, c.category, c.last_reported_at, g.metres
+    -- COMMUNITY_RADIUS_METRES = 25000, measured to the snapped centroid.
+    select c.id, c.category, g.metres
     from public.incident_clusters c
     cross join lateral (
       select public.haversine_meters(
@@ -47,24 +47,33 @@ language sql stable security definer set search_path = public as $$
     ) g
     where p_lat is not null
       and p_lng is not null
-      and c.last_reported_at > now() - interval '3 days'
-      and (p_before is null or c.last_reported_at < p_before)
       and g.metres <= 25000
   ),
   counted as (
     -- n = distinct qualifying reporters: not rejected and not the viewer's
     -- own. Anonymous reports (user_id null) count one each.
-    select near.*, k.n
+    --
+    -- last_at comes from the SAME qualifying reports. It deliberately does
+    -- not use incident_clusters.last_reported_at: cluster_report() bumps that
+    -- for every joining report, so a viewer filing their own same-category
+    -- reports at chosen points could watch the card time jump and locate
+    -- another reporter's cluster to within dupe_radius_meters, defeating the
+    -- grid. It would also let rejected reports keep a cluster in the window.
+    select near.*, k.n, k.last_at
     from near
     cross join lateral (
       select (count(distinct r.user_id)
-              + count(*) filter (where r.user_id is null))::integer as n
+              + count(*) filter (where r.user_id is null))::integer as n,
+             max(r.created_at) as last_at
       from public.reports r
       where r.cluster_id = near.id
         and r.verification_status <> 'rejected'
         and (r.user_id is null or r.user_id is distinct from auth.uid())
     ) k
     where k.n > 0
+      -- COMMUNITY_MAX_AGE = 3 days.
+      and k.last_at > now() - interval '3 days'
+      and (p_before is null or date_trunc('minute', k.last_at) < p_before)
   ),
   shaped as (
     select counted.*,
@@ -94,7 +103,7 @@ language sql stable security definer set search_path = public as $$
     null::text,
     s.category,
     s.sev,
-    s.last_reported_at,
+    date_trunc('minute', s.last_at),
     null::text,
     null::text,
     null::double precision,
@@ -105,11 +114,11 @@ language sql stable security definer set search_path = public as $$
     end,
     null::text,
     public.feed_severity_weight(s.sev)
-      * public.feed_recency_decay(s.last_reported_at)
+      * public.feed_recency_decay(s.last_at)
       * public.feed_distance_weight(s.metres)
   from shaped s
   cross join public.current_settings() cfg
-  order by s.last_reported_at desc, s.id
+  order by date_trunc('minute', s.last_at) desc, s.id
   limit greatest(p_limit, 0);
 $$;
 
