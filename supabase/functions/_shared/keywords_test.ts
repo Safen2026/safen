@@ -20,6 +20,8 @@ const CASES: Array<[string, { category: string; severity: string } | null]> = [
   ["Coach bus crash kills 12 on Benin-Ore road", { category: "road_incident", severity: "warning" }],
   ["Herdsmen kill 5 farmers in Benue", { category: "herder_farmer", severity: "warning" }],
   ["Terrorists attack military base", { category: "terrorism", severity: "warning" }],
+  ["Bombshell: Senator defects to APC", null],
+  ["Bomb blast kills 3 in Maiduguri", { category: "terrorism", severity: "warning" }],
 ];
 
 Deno.test("classifies headlines as specified", () => {

@@ -27,7 +27,7 @@ const EXCLUSIONS = word(
 
 // Order matters: first match wins.
 const RULES: Array<{ category: Category; pattern: RegExp }> = [
-  { category: "terrorism", pattern: word("boko haram|iswap|insurgents?|terroris\\w*|bomb\\w*|jihadist\\w*|ied") },
+  { category: "terrorism", pattern: word("boko haram|iswap|insurgents?|terroris\\w*|bomb(?:s|ed|ing|ings|er|ers)?|jihadist\\w*|ied") },
   { category: "kidnapping", pattern: word("kidnap\\w*|abduct\\w*|ransom") },
   { category: "banditry", pattern: word("bandit\\w*") },
   { category: "herder_farmer", pattern: word("herders?|herdsmen|fulani|farmers?-herders?") },
