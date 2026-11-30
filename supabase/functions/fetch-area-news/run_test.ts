@@ -10,6 +10,7 @@ const tables: GazetteerTables = {
   ],
   lgas: [
     { code: "LA-ikeja", state_code: "LA", name: "Ikeja" },
+    { code: "LA-eti-osa", state_code: "LA", name: "Eti-Osa" },
     { code: "KN-fagge", state_code: "KN", name: "Fagge" },
   ],
   aliases: [],
@@ -141,4 +142,20 @@ Deno.test("duplicate stories across sources are upserted once", async () => {
   assertEquals(f.upserts[0].length, 1);
   assertEquals(res.inserted, 1);
   assertEquals(f.successes, ["o1"]);
+});
+
+Deno.test("lga placement wins over state placement regardless of claim order", async () => {
+  const f = fake({
+    // State key resolves first, lga key later.
+    claim: async (key) => {
+      if (key.startsWith("lga:")) await new Promise((r) => setTimeout(r, 20));
+      return key !== "outlets";
+    },
+    fetchText: () => Promise.resolve(rss("Gunmen attack Eti-Osa and Ikeja, Lagos")),
+  });
+  const res = await runAreaFetch({ stateCode: "LA", lgaCode: "LA-ikeja" }, f.deps);
+  assertEquals(res.ran, ["lga:LA-ikeja", "state:LA"]);
+  assertEquals(f.upserts.length, 1);
+  assertEquals(f.upserts[0].length, 1);
+  assertEquals(f.upserts[0][0].lga_code, "LA-ikeja");
 });

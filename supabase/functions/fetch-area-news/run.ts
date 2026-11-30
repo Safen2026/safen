@@ -117,16 +117,25 @@ export async function runAreaFetch(
     claimed.map((key) => key === "outlets" ? outletsJob() : googleJob(key)),
   );
 
-  const ran: string[] = [];
-  const byKey = new Map<string, NewsItemInsert>();
+  const done: { key: string; rows: NewsItemInsert[] }[] = [];
   settled.forEach((res, i) => {
     if (res.status === "rejected") {
       console.error(`fetch-area-news: ${claimed[i]} failed:`, res.reason);
       return;
     }
-    ran.push(claimed[i]);
-    for (const row of res.value) if (!byKey.has(row.dedup_key)) byKey.set(row.dedup_key, row);
+    done.push({ key: claimed[i], rows: res.value });
   });
+
+  // Claim resolution order is arbitrary. Merge most specific first (lga, then
+  // state/national, then outlets) so the first row per dedup_key is the best placed.
+  const rank = (key: string) => key.startsWith("lga:") ? 0 : key === "outlets" ? 2 : 1;
+  done.sort((a, b) => rank(a.key) - rank(b.key));
+
+  const ran = done.map((d) => d.key);
+  const byKey = new Map<string, NewsItemInsert>();
+  for (const d of done) {
+    for (const row of d.rows) if (!byKey.has(row.dedup_key)) byKey.set(row.dedup_key, row);
+  }
 
   const rows = [...byKey.values()];
   const inserted = rows.length ? await deps.upsertItems(rows) : 0;
