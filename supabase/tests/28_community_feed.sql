@@ -1,0 +1,263 @@
+-- Other users' reports in the feed: they appear at once as unverified, upgrade
+-- with more reporters, and never expose text, media, exact pins or who filed.
+begin;
+
+-- Isolation: the assertions below count rows near Ikeja, so start from no
+-- clusters at all. Everything is rolled back at the end.
+update public.app_settings set quality_gate_mode = 'advisory';
+delete from public.reports;
+delete from public.incident_clusters;
+
+-- A is the viewer; B..F are other reporters.
+do $$
+declare
+  u uuid;
+begin
+  foreach u in array array[
+    '00000000-0000-4000-a000-00000000000a',
+    '00000000-0000-4000-a000-00000000000b',
+    '00000000-0000-4000-a000-00000000000c',
+    '00000000-0000-4000-a000-00000000000d',
+    '00000000-0000-4000-a000-00000000000e',
+    '00000000-0000-4000-a000-00000000000f']::uuid[]
+  loop
+    insert into auth.users (id, email) values (u, u::text || '@community.test');
+    insert into public.profiles (id, full_name) values (u, 'Community ' || u::text)
+      on conflict (id) do nothing;
+  end loop;
+end $$;
+
+-- B files one security report near Ikeja.
+insert into public.reports (user_id, category, description, address, status, latitude, longitude)
+values ('00000000-0000-4000-a000-00000000000b', 'security',
+        'SECRETDESC two men robbing people at the junction near the market',
+        'SECRETADDR 12 Allen Avenue', 'open', 6.6018, 3.3515);
+
+select set_config('t.ikeja', (select cluster_id::text from public.reports
+  where description like 'SECRETDESC%'), true);
+
+-- single report from another user appears unverified
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-4000-a000-00000000000a","role":"authenticated"}', true);
+set local role authenticated;
+do $$
+declare n integer; r public.feed_row;
+begin
+  select count(*) into n from public.get_area_community_items(6.6018, 3.3515, 10, null);
+  if n <> 1 then raise exception 'single report: expected 1 community row, got %', n; end if;
+
+  select * into r from public.get_area_community_items(6.6018, 3.3515, 10, null);
+  if r.id <> current_setting('t.ikeja')::uuid then
+    raise exception 'single report: wrong cluster returned';
+  end if;
+  if r.source_label is distinct from 'Unverified · 1 report' then
+    raise exception 'single report: source_label was %', r.source_label;
+  end if;
+  if r.severity is distinct from 'info' then
+    raise exception 'single report: severity was %', r.severity;
+  end if;
+  if r.headline is distinct from 'Security incident reported nearby' then
+    raise exception 'single report: headline was %', r.headline;
+  end if;
+  if r.summary is distinct from 'Reported by a Safen user under 1 km from you' then
+    raise exception 'single report: summary was %', r.summary;
+  end if;
+  if r.kind is distinct from 'community' then
+    raise exception 'single report: kind was %', r.kind;
+  end if;
+end $$;
+reset role;
+
+-- own report does not appear to its author
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-4000-a000-00000000000b","role":"authenticated"}', true);
+set local role authenticated;
+do $$
+declare n integer;
+begin
+  select count(*) into n from public.get_area_community_items(6.6018, 3.3515, 10, null)
+   where id = current_setting('t.ikeja')::uuid;
+  if n <> 0 then raise exception 'own report: author saw their own report, % rows', n; end if;
+end $$;
+reset role;
+
+-- rejected reports do not count
+update public.reports set verification_status = 'rejected'
+ where cluster_id = current_setting('t.ikeja')::uuid;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-4000-a000-00000000000a","role":"authenticated"}', true);
+set local role authenticated;
+do $$
+declare n integer;
+begin
+  select count(*) into n from public.get_area_community_items(6.6018, 3.3515, 10, null);
+  if n <> 0 then raise exception 'rejected: expected 0 rows, got %', n; end if;
+end $$;
+reset role;
+update public.reports set verification_status = 'pending'
+ where cluster_id = current_setting('t.ikeja')::uuid;
+
+-- badge upgrades with more reporters: C joins (within the 500 m dupe radius).
+insert into public.reports (user_id, category, description, status, latitude, longitude)
+values ('00000000-0000-4000-a000-00000000000c', 'security',
+        'SECRETDESC robbery at the junction', 'open', 6.6020, 3.3517);
+
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-4000-a000-00000000000a","role":"authenticated"}', true);
+set local role authenticated;
+do $$
+declare r public.feed_row;
+begin
+  select * into r from public.get_area_community_items(6.6018, 3.3515, 10, null)
+   where id = current_setting('t.ikeja')::uuid;
+  if r.source_label is distinct from 'Unverified · 2 reports' then
+    raise exception 'two reporters: source_label was %', r.source_label;
+  end if;
+  if r.severity is distinct from 'caution' then
+    raise exception 'two reporters: severity was %', r.severity;
+  end if;
+  if r.summary is distinct from 'Reported by 2 Safen users under 1 km from you' then
+    raise exception 'two reporters: summary was %', r.summary;
+  end if;
+end $$;
+reset role;
+
+insert into public.reports (user_id, category, description, status, latitude, longitude)
+values
+  ('00000000-0000-4000-a000-00000000000d', 'security', 'SECRETDESC d', 'open', 6.6019, 3.3516),
+  ('00000000-0000-4000-a000-00000000000e', 'security', 'SECRETDESC e', 'open', 6.6017, 3.3514),
+  ('00000000-0000-4000-a000-00000000000f', 'security', 'SECRETDESC f', 'open', 6.6016, 3.3513);
+
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-4000-a000-00000000000a","role":"authenticated"}', true);
+set local role authenticated;
+do $$
+declare r public.feed_row;
+begin
+  select * into r from public.get_area_community_items(6.6018, 3.3515, 10, null)
+   where id = current_setting('t.ikeja')::uuid;
+  if r.source_label is distinct from 'Confirmed by 5 reports' then
+    raise exception 'five reporters: source_label was %', r.source_label;
+  end if;
+  if r.severity is distinct from 'warning' then
+    raise exception 'five reporters: severity was %', r.severity;
+  end if;
+end $$;
+reset role;
+
+-- The author's own report never counts toward the number they see.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-4000-a000-00000000000b","role":"authenticated"}', true);
+set local role authenticated;
+do $$
+declare r public.feed_row;
+begin
+  select * into r from public.get_area_community_items(6.6018, 3.3515, 10, null)
+   where id = current_setting('t.ikeja')::uuid;
+  if r.source_label is distinct from 'Unverified · 4 reports' then
+    raise exception 'author view: expected 4 other reporters, got %', r.source_label;
+  end if;
+end $$;
+reset role;
+
+-- probing cannot resolve below the grid cell: two clusters ~311 m apart in
+-- the 6.60 / 3.37 cell. Unsnapped, this probe would label one "under 1 km"
+-- and the other "about 1 km".
+insert into public.reports (user_id, category, description, status, latitude, longitude)
+values
+  ('00000000-0000-4000-a000-00000000000b', 'medical', 'SECRETDESC grid one', 'open', 6.5960, 3.3700),
+  ('00000000-0000-4000-a000-00000000000c', 'fire',    'SECRETDESC grid two', 'open', 6.5988, 3.3700);
+
+-- out of radius (~30 km north) and too old (4 days).
+insert into public.reports (user_id, category, description, status, latitude, longitude)
+values
+  ('00000000-0000-4000-a000-00000000000b', 'security', 'SECRETDESC far', 'open', 6.8718, 3.3515),
+  ('00000000-0000-4000-a000-00000000000c', 'security', 'SECRETDESC old', 'open', 6.5500, 3.3515);
+
+select set_config('t.far', (select cluster_id::text from public.reports
+  where description = 'SECRETDESC far'), true);
+select set_config('t.old', (select cluster_id::text from public.reports
+  where description = 'SECRETDESC old'), true);
+update public.incident_clusters set last_reported_at = now() - interval '4 days'
+ where id = current_setting('t.old')::uuid;
+
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-4000-a000-00000000000a","role":"authenticated"}', true);
+set local role authenticated;
+do $$
+declare s1 text; s2 text; n integer; denied boolean := false;
+begin
+  select summary into s1 from public.get_area_community_items(6.5875, 3.3700, 50, null)
+   where category = 'medical';
+  select summary into s2 from public.get_area_community_items(6.5875, 3.3700, 50, null)
+   where category = 'fire';
+  if s1 is null or s2 is null then
+    raise exception 'grid: both clusters must be returned (got % / %)', s1, s2;
+  end if;
+  if s1 is distinct from s2 then
+    raise exception 'grid: probe resolved below the cell: "%" vs "%"', s1, s2;
+  end if;
+
+  -- out of radius / too old excluded
+  select count(*) into n from public.get_area_community_items(6.6018, 3.3515, 50, null)
+   where id in (current_setting('t.far')::uuid, current_setting('t.old')::uuid);
+  if n <> 0 then raise exception 'far/old: % excluded clusters leaked', n; end if;
+
+  -- no report text, media or coordinates leak
+  if exists (
+    select 1 from public.get_area_community_items(6.6018, 3.3515, 50, null) r
+     where r.lat is not null or r.lng is not null or r.deep_link is not null
+        or r.advice is not null or r.state_code is not null or r.lga_code is not null
+        or concat_ws(' ', r.headline, r.summary, r.source_label) like '%SECRET%'
+  ) then
+    raise exception 'leak: a community row carries coordinates, a link or report text';
+  end if;
+  select count(*) into n from public.get_area_community_items(6.6018, 3.3515, 50, null);
+  if n < 3 then raise exception 'leak check ran over too few rows (%)', n; end if;
+
+  -- clusters table is not readable by authenticated
+  begin
+    perform 1 from public.incident_clusters limit 1;
+  exception when insufficient_privilege then
+    denied := true;
+  end;
+  if not denied then
+    raise exception 'authenticated must get insufficient_privilege on incident_clusters';
+  end if;
+end $$;
+reset role;
+
+-- Privileges: callable by signed-in users only; the clusters table is closed.
+do $$
+begin
+  if has_function_privilege('anon',
+       'public.get_area_community_items(double precision,double precision,integer,timestamptz)',
+       'EXECUTE') then
+    raise exception 'anon must not execute get_area_community_items';
+  end if;
+  if not has_function_privilege('authenticated',
+       'public.get_area_community_items(double precision,double precision,integer,timestamptz)',
+       'EXECUTE') then
+    raise exception 'authenticated must execute get_area_community_items';
+  end if;
+  if (select prosecdef from pg_proc
+       where oid = 'public.get_area_community_items(double precision,double precision,integer,timestamptz)'::regprocedure)
+     is not true then
+    raise exception 'get_area_community_items must be security definer';
+  end if;
+  if has_table_privilege('anon', 'public.incident_clusters', 'SELECT')
+     or has_table_privilege('authenticated', 'public.incident_clusters', 'SELECT') then
+    raise exception 'incident_clusters must not be selectable by anon/authenticated';
+  end if;
+  if exists (select 1 from pg_policies
+              where tablename = 'incident_clusters' and policyname = 'incident_clusters_read') then
+    raise exception 'incident_clusters_read policy must be dropped';
+  end if;
+  if public.feed_distance_label(999) is distinct from 'under 1 km from you'
+     or public.feed_distance_label(1000) is distinct from 'about 1 km from you'
+     or public.feed_distance_label(2600) is distinct from 'about 3 km from you' then
+    raise exception 'feed_distance_label bands wrong';
+  end if;
+end $$;
+
+rollback;

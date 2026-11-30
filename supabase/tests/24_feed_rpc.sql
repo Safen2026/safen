@@ -34,7 +34,10 @@ select r.id, 'Older critical', 's', 'kidnapping', 'critical', 0.90, 'LA', 'LA-ik
        now() - interval '6 hours', 'T', 'https://t.ng/3'
 from public.news_items_raw r where r.url_hash = 'rpc-h3';
 
--- Two clusters near Ikeja: one confirmed, one not.
+-- Two clusters near Ikeja: one confirmed, one not. The community half counts
+-- reporters from public.reports, so each cluster gets anonymous member reports
+-- (5 and 2; each anonymous report counts as one reporter). latitude is left
+-- null so cluster_report() does not re-cluster them.
 insert into public.incident_clusters
   (category, centroid_lat, centroid_lng, report_count, distinct_reporter_count,
    last_reported_at, confirmed_at)
@@ -44,6 +47,20 @@ insert into public.incident_clusters
   (category, centroid_lat, centroid_lng, report_count, distinct_reporter_count,
    last_reported_at, confirmed_at)
 values ('kidnapping', 6.6020, 3.3520, 2, 2, now(), null);
+
+update public.app_settings set quality_gate_mode = 'advisory';
+
+insert into public.reports (user_id, category, description, status, cluster_id)
+select null, c.category, 'rpc test report', 'open', c.id
+from public.incident_clusters c
+cross join generate_series(1, 5) g
+where c.category = 'armed_robbery' and c.centroid_lat = 6.6018;
+
+insert into public.reports (user_id, category, description, status, cluster_id)
+select null, c.category, 'rpc test report', 'open', c.id
+from public.incident_clusters c
+cross join generate_series(1, 2) g
+where c.category = 'kidnapping' and c.centroid_lat = 6.6020;
 
 do $$
 declare first_headline text; n integer; d double precision;
@@ -77,19 +94,27 @@ begin
     raise exception 'an out-of-state item leaked into the feed';
   end if;
 
-  -- The community half now returns real confirmed clusters.
+  -- The community half returns both clusters: confirmed and unverified.
   select count(*) into n
   from public.get_area_community_items(6.6018, 3.3515, 10, null);
-  if n <> 1 then
-    raise exception 'expected exactly the 1 confirmed cluster, got %', n;
+  if n <> 2 then
+    raise exception 'expected both community clusters, got %', n;
   end if;
 
-  -- Unconfirmed clusters must never surface.
-  if exists (
+  -- The confirmed cluster carries the confirmed badge.
+  if not exists (
     select 1 from public.get_area_community_items(6.6018, 3.3515, 10, null)
-    where category = 'kidnapping'
+    where category = 'armed_robbery' and source_label = 'Confirmed by 5 reports'
   ) then
-    raise exception 'an unconfirmed cluster leaked into the feed';
+    raise exception 'the confirmed cluster is missing its confirmed badge';
+  end if;
+
+  -- Unconfirmed clusters now surface, badged as unverified.
+  if not exists (
+    select 1 from public.get_area_community_items(6.6018, 3.3515, 10, null)
+    where category = 'kidnapping' and source_label = 'Unverified · 2 reports'
+  ) then
+    raise exception 'the 2-reporter cluster must appear as Unverified · 2 reports';
   end if;
 
   -- Without coordinates the community half returns nothing rather than guessing.
