@@ -20,6 +20,7 @@ export const SEARCH_TERMS = [
 ];
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+const MAX_FUTURE_MS = 60 * 60 * 1000; // tolerate feed clock skew up to 1 hour
 const LAGOS_OFFSET_MS = 60 * 60 * 1000; // UTC+1, no DST
 
 export function googleNewsUrl(query: string): string {
@@ -95,12 +96,16 @@ export async function buildNewsItem(
   const publishedMs = new Date(item.publishedAt).getTime();
   if (Number.isNaN(publishedMs)) return null;
   if (ctx.now.getTime() - publishedMs > MAX_AGE_DAYS * DAY_MS) return null;
+  if (publishedMs - ctx.now.getTime() > MAX_FUTURE_MS) return null;
 
   const text = `${item.title} ${item.summary}`;
   const classified = classifyByKeywords(text);
   if (!classified) return null;
 
-  const places = matchPlaces(text, tables, ctx.areaStateCode);
+  // Outlet feeds are fetched under a global claim, so the requester's state
+  // must never steer where an outlet story lands.
+  const contextState = ctx.origin === "outlet" ? null : ctx.areaStateCode;
+  const places = matchPlaces(text, tables, contextState);
   let place: ResolvedLocation | null;
   if (ctx.origin === "google") {
     // The query was area-scoped, so prefer the area, then fall back to it.
@@ -108,6 +113,9 @@ export async function buildNewsItem(
       (ctx.areaStateCode ? places.find((p) => p.state_code === ctx.areaStateCode) : undefined) ??
       places[0] ??
       (ctx.areaStateCode ? { state_code: ctx.areaStateCode, lga_code: null } : null);
+    // An unplaced national row would be visible only to users with no state,
+    // yet would take the dedup key from located users. Drop it.
+    if (!place) return null;
   } else {
     place = places[0] ?? null;
     if (!place) return null;

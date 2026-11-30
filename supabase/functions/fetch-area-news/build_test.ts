@@ -64,14 +64,57 @@ Deno.test("google item with no place text falls back to the queried state, lga n
   assertEquals(row?.lga_code, null);
 });
 
-Deno.test("google item with no place and no area is stored with null state", async () => {
+Deno.test("national google item with no place text is dropped", async () => {
+  // A null-state row is visible only to users with no state, yet would take the
+  // dedup key and hide the same story from located users.
   const row = await buildNewsItem(
     item({ title: "Gunmen kidnap 5 travellers" }),
     ctx({ areaStateCode: null, areaLgaCode: null }),
     tables,
   );
-  assertEquals(row?.state_code, null);
-  assertEquals(row?.is_national, false);
+  assertEquals(row, null);
+});
+
+Deno.test("national google item naming Kano is placed at KN", async () => {
+  const row = await buildNewsItem(
+    item({ title: "Gunmen kidnap 5 travellers in Kano" }),
+    ctx({ areaStateCode: null, areaLgaCode: null }),
+    tables,
+  );
+  assertEquals(row?.state_code, "KN");
+  assertEquals(row?.lga_code, null);
+});
+
+// Surulere is an LGA in both Lagos and Oyo.
+const surulereTables: GazetteerTables = {
+  states: [...tables.states, { code: "OY", name: "Oyo" }],
+  lgas: [
+    ...tables.lgas,
+    { code: "LA-surulere", state_code: "LA", name: "Surulere" },
+    { code: "OY-surulere", state_code: "OY", name: "Surulere" },
+  ],
+  aliases: [],
+};
+
+Deno.test("outlet item ignores the requester's state when placing", async () => {
+  // The outlets claim is global, so the requester's area must not decide placement.
+  const row = await buildNewsItem(
+    item({ title: "Cult clash in Surulere" }),
+    ctx({ origin: "outlet", outletName: "Punch", areaStateCode: "OY", areaLgaCode: null }),
+    surulereTables,
+  );
+  assertEquals(row, null);
+});
+
+Deno.test("google item still uses the area state to place a bare LGA name", async () => {
+  // Control for the outlet test above: same text, area-scoped query.
+  const row = await buildNewsItem(
+    item({ title: "Cult clash in Surulere" }),
+    ctx({ areaStateCode: "OY", areaLgaCode: null }),
+    surulereTables,
+  );
+  assertEquals(row?.state_code, "OY");
+  assertEquals(row?.lga_code, "OY-surulere");
 });
 
 Deno.test("outlet item with no place is dropped", async () => {
@@ -85,6 +128,16 @@ Deno.test("outlet item with no place is dropped", async () => {
 
 Deno.test("item without a date is dropped", async () => {
   assertEquals(await buildNewsItem(item({ publishedAt: null }), ctx(), tables), null);
+});
+
+Deno.test("item dated 59 minutes ahead of now is kept", async () => {
+  const row = await buildNewsItem(item({ publishedAt: "2026-11-30T12:59:00Z" }), ctx(), tables);
+  assertEquals(row?.published_at, "2026-11-30T12:59:00Z");
+});
+
+Deno.test("item dated 61 minutes ahead of now is dropped", async () => {
+  const row = await buildNewsItem(item({ publishedAt: "2026-11-30T13:01:00Z" }), ctx(), tables);
+  assertEquals(row, null);
 });
 
 Deno.test("item 4 days old is dropped", async () => {
