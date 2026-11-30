@@ -37,29 +37,11 @@ entrypoint = "./functions/get-cloudinary-signature/index.ts"
 # static_files = [ "./functions/get-cloudinary-signature/*.html" ]
 
 
-[functions.ingest-news]
-enabled = true
-verify_jwt = true
-import_map = "./functions/deno.json"
-entrypoint = "./functions/ingest-news/index.ts"
-
 [functions.fetch-area-news]
 enabled = true
 verify_jwt = true
 import_map = "./functions/deno.json"
 entrypoint = "./functions/fetch-area-news/index.ts"
-
-[functions.enrich-news]
-enabled = true
-verify_jwt = true
-import_map = "./functions/deno.json"
-entrypoint = "./functions/enrich-news/index.ts"
-
-[functions.notify-news]
-enabled = true
-verify_jwt = false
-import_map = "./functions/deno.json"
-entrypoint = "./functions/notify-news/index.ts"
 
 [functions.check-report-quality]
 enabled = true
