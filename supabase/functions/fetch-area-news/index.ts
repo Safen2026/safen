@@ -66,7 +66,7 @@ Deno.serve(async (req) => {
     async listRecentItems(stateCodes, sinceIso) {
       const { data, error } = await db
         .from("news_items")
-        .select("headline, state_code, published_at, category")
+        .select("headline, state_code, lga_code, published_at, category")
         .in("state_code", stateCodes)
         .gte("published_at", sinceIso)
         .is("unpublished_at", null)

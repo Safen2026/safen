@@ -6,19 +6,23 @@
 // merging two different incidents hides a real one, which is worse than
 // showing a duplicate.
 
-// Two stories merge only when ALL hold: same state, same category, published
-// within 24 h, no follow-up word (another, fresh, ...), numbers that agree
-// when both carry numbers, at least 3 shared distinctive tokens, and an
-// overlap coefficient of at least 0.5. Places and landmarks never count as
-// shared evidence: they say where, not what happened.
+// Two stories merge only when ALL hold: same state, same category, not two
+// different LGAs, published within 24 h, no follow-up word (another, fresh,
+// ...), numbers that agree when both carry numbers, at least 3 shared
+// distinctive tokens, and an overlap coefficient of at least 0.5. Places and
+// landmarks never count as shared evidence: they say where, not what
+// happened. Small numbers (under 10) feed the number veto but are not
+// evidence on their own: "3 dead" is shared by many different fires.
 //
 // 0.5 was tuned on _shared/fixtures/real-headlines-2026-12-01.json (123 real
 // stories); 0.43 would merge different Kano forest-guard stories.
 
 /** Stories further apart than this are never the same story. */
 export const SAME_STORY_WINDOW_MS = 24 * 60 * 60 * 1000;
-/** Minimum distinctive tokens the two headlines must share. */
+/** Minimum distinctive tokens the two headlines must share (numbers under 10 excluded). */
 export const MIN_SHARED_TOKENS = 3;
+/** Numbers below this veto a merge when they disagree but never count as shared evidence. */
+export const MIN_EVIDENCE_NUMBER = 10;
 /** Minimum overlap coefficient |A∩B| / min(|A|,|B|). */
 export const MIN_OVERLAP = 0.5;
 
@@ -117,6 +121,7 @@ export interface StoryKey {
   state_code: string | null;
   published_at: string;
   category: string | null;
+  lga_code: string | null;
 }
 
 // A run compares each candidate against up to 1000 stored stories; tokenising
@@ -138,6 +143,7 @@ function cachedTokens(title: string, extraStop: ReadonlySet<string>): Set<string
 }
 
 const isNumber = (t: string) => /^\d+$/.test(t);
+const isEvidence = (t: string) => !isNumber(t) || Number(t) >= MIN_EVIDENCE_NUMBER;
 
 /** `extraStop`: gazetteer place words (state, LGA, alias), never evidence. */
 export function isSameStory(
@@ -147,20 +153,20 @@ export function isSameStory(
 ): boolean {
   if (!a.state_code || a.state_code !== b.state_code) return false;
   if (!a.category || a.category !== b.category) return false;
+  if (a.lga_code && b.lga_code && a.lga_code !== b.lga_code) return false;
   const gap = Math.abs(Date.parse(a.published_at) - Date.parse(b.published_at));
   if (!(gap <= SAME_STORY_WINDOW_MS)) return false;
   if (FOLLOW_UP.test(a.title) || FOLLOW_UP.test(b.title)) return false;
   const ta = cachedTokens(a.title, extraStop);
   const tb = cachedTokens(b.title, extraStop);
-  let shared = 0;
-  let sharedNumbers = 0;
-  for (const t of ta) {
-    if (!tb.has(t)) continue;
-    shared++;
-    if (isNumber(t)) sharedNumbers++;
-  }
   // Both give counts and none agree: different incidents.
+  let sharedNumbers = 0;
+  for (const t of ta) if (isNumber(t) && tb.has(t)) sharedNumbers++;
   if (!sharedNumbers && [...ta].some(isNumber) && [...tb].some(isNumber)) return false;
+  // Evidence excludes small numbers, on both the shared count and the sizes.
+  const ea = [...ta].filter(isEvidence);
+  const eb = [...tb].filter(isEvidence);
+  const shared = ea.filter((t) => tb.has(t)).length;
   if (shared < MIN_SHARED_TOKENS) return false;
-  return shared / Math.min(ta.size, tb.size) >= MIN_OVERLAP;
+  return shared / Math.min(ea.length, eb.length) >= MIN_OVERLAP;
 }

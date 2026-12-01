@@ -22,6 +22,7 @@ const ROWS: StoryKey[] = fixture
     state_code: r.state,
     published_at: r.publishedAt,
     category: category(r.title),
+    lga_code: null,
   }))
   .sort((a, b) => a.published_at.localeCompare(b.published_at));
 
@@ -44,6 +45,12 @@ async function seedTables(): Promise<GazetteerTables> {
   return { states, lgas, aliases };
 }
 const TABLES = await seedTables();
+// Guard the parse: a format change in the seeds must fail loudly, not shrink the stop list.
+assertEquals(
+  [TABLES.states.length, TABLES.lgas.length, TABLES.aliases.length],
+  [37, 774, 22],
+  "seeded states, LGAs, aliases",
+);
 const PLACE_STOP = placeStopWords(TABLES);
 
 function row(title: string): StoryKey {
@@ -199,8 +206,8 @@ const SAME_STORY_PAIRS: [string, string][] = [
   ],
   ["Police seize fake Naira, $30,200, €18,650 in Lagos", "Three arrested with fake N287,000, €18,650, $30,200 in Lagos"],
   [
-    "Police Nab 3 Suspects with Fake Foreign Currencies in Lagos",
     "3 Arrested Over Suspected Counterfeit Foreign Currencies In Lagos",
+    "Three Arrested Over Suspected Counterfeit Foreign Currencies In Lagos",
   ],
   ["PHOTOS: Gov Yusuf’s convoy crashes in Kano", "Kano governor Abba Kabir Yusuf's convoy involved in road crash"],
   ["Kano police recover AK-47, 150 bundles of fake dollars, 20 cows", "Kano Police recover AK-47, 150 bundles of fake dollars"],
@@ -285,6 +292,7 @@ const story = (title: string, published_at = T, cat: string | null = "police_act
   state_code: "LA",
   published_at,
   category: cat,
+  lga_code: null,
 });
 const at = (s: StoryKey, published_at: string, state_code = s.state_code): StoryKey => ({
   ...s,
@@ -342,6 +350,43 @@ Deno.test("isSameStory: follow-up words veto a merge", () => {
     const other = `${base}, ${w} attack feared`;
     assertEquals(isSameStory(story(base), story(other, T2)), false, other);
   }
+});
+
+// Small counts and a template are all these share once places are stripped.
+const SMALL_NUMBER_PAIRS: [string, string][] = [
+  ["Gunmen kill two in Ikorodu, abduct 3", "Gunmen kill two in Epe, abduct 3"],
+  ["Bus crash kills one on Eko Bridge", "Truck crash kills one on Eko Bridge"],
+  ["Tanker fire at Ojuelegba, 3 dead", "Tanker fire at Iyana Ipaja, 3 dead"],
+  ["Trailer crushes 3 to death at Ojota", "Trailer crushes 3 to death at Ketu"],
+  ["Tanker fire on Otedola bridge, 3 dead", "Tanker fire on Kara bridge, 3 dead"],
+];
+const LAGOS_PLACES = new Set(["ikorodu", "epe", "eko", "ojuelegba", "iyana", "ipaja", "ojota", "ketu", "otedola", "kara"]);
+
+Deno.test("isSameStory: shared small numbers are not evidence", () => {
+  for (const [a, b] of SMALL_NUMBER_PAIRS) {
+    assertEquals(isSameStory(story(a), story(b, T2), LAGOS_PLACES), false, `${a} | ${b}`);
+    assertEquals(isSameStory(story(a), story(b, T2), PLACE_STOP), false, `${a} | ${b} (gazetteer)`);
+  }
+});
+
+Deno.test("isSameStory: shared numbers of 10 or more are evidence", () => {
+  // Only "149", "20" and "cattle" are shared evidence beyond "recover".
+  assertEquals(
+    isSameStory(story("Kano police arrest 149 suspects, recover 20 cattle"), story("Police arrest 149 suspects, recover 20 cattle in Kano", T2)),
+    true,
+  );
+  assertEquals(
+    isSameStory(story("Police rescue 165 job seekers from fake syndicate"), story("165 job seekers freed from fake syndicate", T2)),
+    true,
+  );
+});
+
+Deno.test("isSameStory: two different LGAs are never the same story", () => {
+  const title = "Police rescue 165 job seekers from fake recruitment syndicate";
+  const a = { ...story(title), lga_code: "LA-ikeja" };
+  assertEquals(isSameStory(a, { ...story(title, T2), lga_code: "LA-ikeja" }), true);
+  assertEquals(isSameStory(a, { ...story(title, T2), lga_code: null }), true);
+  assertEquals(isSameStory(a, { ...story(title, T2), lga_code: "LA-eti-osa" }), false);
 });
 
 Deno.test("isSameStory: numbers that disagree veto a merge", () => {

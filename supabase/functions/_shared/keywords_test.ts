@@ -44,6 +44,10 @@ const CASES: Array<[string, { category: string; severity: string } | null]> = [
   ["FG moves to rescue ailing economy", null],
   ["Students foil exam malpractice", null],
   ["Eagles shoot down Ghana in friendly", null],
+  // Eagles Square is a place in Abuja, not the national team: not excluded.
+  // ("protesters" puts this one in unrest_protest, which runs before police.)
+  ["Police arrest 20 protesters at Eagles Square", { category: "unrest_protest", severity: "info" }],
+  ["Police arrest 20 suspects at Eagles Square", { category: "police_activity", severity: "info" }],
   ["Tinubu's policies killing businesses, says NLC", null],
 ];
 

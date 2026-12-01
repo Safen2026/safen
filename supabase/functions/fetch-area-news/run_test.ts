@@ -181,7 +181,7 @@ Deno.test("a candidate similar to a stored story is not upserted", async () => {
   f.deps.listRecentItems = (stateCodes, sinceIso) => {
     f.recentCalls.push({ stateCodes, sinceIso });
     return Promise.resolve([
-      { headline: STATE_TITLE, state_code: "LA", published_at: "2026-11-29T08:00:00Z", category: "kidnapping" },
+      { headline: STATE_TITLE, state_code: "LA", lga_code: "LA-ikeja", published_at: "2026-11-29T08:00:00Z", category: "kidnapping" },
     ]);
   };
   const res = await runAreaFetch({ stateCode: "LA", lgaCode: "LA-ikeja" }, f.deps);
@@ -197,7 +197,17 @@ Deno.test("a stored story in another category does not block a candidate", async
   const f = fake({ fetchText: () => Promise.resolve(rss(LGA_TITLE)) });
   f.deps.listRecentItems = () =>
     Promise.resolve([
-      { headline: STATE_TITLE, state_code: "LA", published_at: "2026-11-29T08:00:00Z", category: "fire" },
+      { headline: STATE_TITLE, state_code: "LA", lga_code: "LA-ikeja", published_at: "2026-11-29T08:00:00Z", category: "fire" },
+    ]);
+  const res = await runAreaFetch({ stateCode: "LA", lgaCode: "LA-ikeja" }, f.deps);
+  assertEquals(res.inserted, 1);
+});
+
+Deno.test("a stored story in another LGA does not block a candidate", async () => {
+  const f = fake({ fetchText: () => Promise.resolve(rss(LGA_TITLE)) });
+  f.deps.listRecentItems = () =>
+    Promise.resolve([
+      { headline: STATE_TITLE, state_code: "LA", lga_code: "LA-eti-osa", published_at: "2026-11-29T08:00:00Z", category: "kidnapping" },
     ]);
   const res = await runAreaFetch({ stateCode: "LA", lgaCode: "LA-ikeja" }, f.deps);
   assertEquals(res.inserted, 1);

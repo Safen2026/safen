@@ -51,7 +51,15 @@ export interface RunDeps {
   listRecentItems(
     stateCodes: string[],
     sinceIso: string,
-  ): Promise<{ headline: string; state_code: string; published_at: string; category: string }[]>;
+  ): Promise<
+    {
+      headline: string;
+      state_code: string;
+      lga_code: string | null;
+      published_at: string;
+      category: string;
+    }[]
+  >;
   upsertItems(rows: NewsItemInsert[]): Promise<number>;
   markOutletSuccess(id: string): Promise<void>;
   markOutletFailure(id: string, err: string, failuresSoFar: number): Promise<void>;
@@ -88,10 +96,17 @@ async function dropNearDuplicates(
 ): Promise<NewsItemInsert[]> {
   if (!rows.length) return rows;
   const toKey = (
-    r: { headline: string; state_code: string | null; published_at: string; category: string },
+    r: {
+      headline: string;
+      state_code: string | null;
+      lga_code: string | null;
+      published_at: string;
+      category: string;
+    },
   ): StoryKey => ({
     title: r.headline,
     state_code: r.state_code,
+    lga_code: r.lga_code,
     published_at: r.published_at,
     category: r.category,
   });

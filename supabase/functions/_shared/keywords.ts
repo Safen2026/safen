@@ -22,7 +22,7 @@ export type Severity = "info" | "caution" | "warning";
 const word = (alternatives: string) => new RegExp(`\\b(?:${alternatives})\\b`, "i");
 
 const EXCLUSIONS = word(
-  "eagles|falcons|afcon|premier league|npfl|nollywood|bbnaija|big brother|striker|goalkeeper|fixture|box office|album",
+  "eagles(?!\\s+square)|falcons|afcon|premier league|npfl|nollywood|bbnaija|big brother|striker|goalkeeper|fixture|box office|album",
 );
 
 // police_activity: an unambiguous incident verb fires alone. An ambiguous one
