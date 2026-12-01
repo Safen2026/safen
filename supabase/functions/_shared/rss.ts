@@ -5,6 +5,8 @@ export interface ParsedItem {
   url: string;
   summary: string;
   publishedAt: string | null;
+  /** Publisher, from Google News `<source>`; null for ordinary outlet feeds. */
+  sourceName: string | null;
 }
 
 const parser = new XMLParser({
@@ -13,14 +15,36 @@ const parser = new XMLParser({
   trimValues: true,
 });
 
-function stripHtml(s: string): string {
+const NAMED_ENTITIES: Record<string, string> = {
+  rsquo: "’",
+  lsquo: "‘",
+  rdquo: "”",
+  ldquo: "“",
+  ndash: "–",
+  mdash: "—",
+  hellip: "…",
+  apos: "'",
+  nbsp: " ",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+};
+
+/** Invalid code points and lone surrogates (which Postgres json rejects) stay as raw text. */
+function fromCodePoint(code: number, raw: string): string {
+  const valid = Number.isInteger(code) && code > 0 && code <= 0x10ffff &&
+    !(code >= 0xd800 && code <= 0xdfff);
+  return valid ? String.fromCodePoint(code) : raw;
+}
+
+/** Strips tags and decodes entities. `&amp;` goes last so "&amp;#8217;" stays "&#8217;". */
+export function stripHtml(s: string): string {
   return s
     .replace(/<[^>]*>/g, "")
-    .replace(/&nbsp;/g, " ")
+    .replace(/&#(\d+);/g, (raw, dec) => fromCodePoint(Number(dec), raw))
+    .replace(/&#x([0-9a-f]+);/gi, (raw, hex) => fromCodePoint(parseInt(hex, 16), raw))
+    .replace(/&([a-z]+);/gi, (raw, name) => NAMED_ENTITIES[name.toLowerCase()] ?? raw)
     .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -36,6 +60,15 @@ function toIso(raw: unknown): string | null {
 function asArray<T>(v: T | T[] | undefined): T[] {
   if (v === undefined || v === null) return [];
   return Array.isArray(v) ? v : [v];
+}
+
+// deno-lint-ignore no-explicit-any
+function readSourceName(it: any): string | null {
+  const src = it?.source;
+  const raw = typeof src === "string" ? src : src?.["#text"];
+  if (raw === undefined || raw === null) return null;
+  const name = stripHtml(String(raw));
+  return name === "" ? null : name;
 }
 
 export function parseFeed(xml: string): ParsedItem[] {
@@ -56,11 +89,18 @@ export function parseFeed(xml: string): ParsedItem[] {
   for (const it of rssItems) {
     const url = typeof it?.link === "string" ? it.link.trim() : "";
     if (!url) continue;
+    const sourceName = readSourceName(it);
+    let title = stripHtml(String(it?.title ?? ""));
+    if (sourceName && title.endsWith(` - ${sourceName}`)) {
+      title = title.slice(0, -(sourceName.length + 3)).trim();
+    }
     out.push({
-      title: stripHtml(String(it?.title ?? "")),
+      title,
       url,
-      summary: stripHtml(String(it?.description ?? "")),
+      // Google's description is just the title re-wrapped in a link.
+      summary: sourceName ? "" : stripHtml(String(it?.description ?? "")),
       publishedAt: toIso(it?.pubDate),
+      sourceName,
     });
   }
 
@@ -74,6 +114,7 @@ export function parseFeed(xml: string): ParsedItem[] {
       url: String(url).trim(),
       summary: stripHtml(String(e?.summary ?? e?.content ?? "")),
       publishedAt: toIso(e?.updated ?? e?.published),
+      sourceName: null,
     });
   }
 

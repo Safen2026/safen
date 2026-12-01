@@ -34,6 +34,9 @@ const CATEGORY_ICON: Record<string, IconName> = {
   unrest_protest : 'bullhorn-outline',
   road_incident  : 'car-emergency',
   fire           : 'fire',
+  security       : 'shield-outline',
+  medical        : 'medical-bag',
+  missing_person : 'account-search-outline',
   flood          : 'waves',
   cult_clash     : 'account-group-outline',
   police_activity: 'police-badge-outline',
@@ -91,7 +94,7 @@ const FeedCard = React.memo(({ item, onPress }: FeedCardProps) => {
               { color: colors.text.secondary, borderColor: colors.border },
             ]}
           >
-            {item.kind === 'news' ? item.source_label : 'Safen user report'}
+            {item.source_label}
           </Text>
           <Text style={[styles.alertTime, { color: colors.text.secondary }]}>
             {timeAgo(item.occurred_at)}

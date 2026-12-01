@@ -1,7 +1,14 @@
 import { useCallback, useEffect, useRef, useState, useMemo } from 'react';
+import { AppState, type AppStateStatus } from 'react-native';
 import * as Location from 'expo-location';
 import { resolveAreaFromCoords, syncProfileArea, syncPresenceLocation } from '../utils/areaResolver';
-import { fetchAreaFeed, type AreaRef, type FeedRow } from '../lib/feed';
+import {
+  fetchAreaFeed,
+  requestAreaNews,
+  shouldRefreshOnResume,
+  type AreaRef,
+  type FeedRow,
+} from '../lib/feed';
 import { supabase } from '../lib/supabase';
 
 /**
@@ -20,6 +27,8 @@ export function useSafetyFeed(limit = 20) {
   const area = useRef<AreaRef>({ stateCode: null, lgaCode: null, lat: null, lng: null });
   const hasMoreRef = useRef(true);
   const loadingMoreRef = useRef(false);
+  // When the last fetch began (launch or refresh); throttles refresh-on-resume.
+  const lastRefreshAt = useRef<number | null>(null);
 
   const resolveArea = useCallback(async () => {
     const national = (reason: string, detail?: unknown) => {
@@ -76,7 +85,11 @@ export function useSafetyFeed(limit = 20) {
   }, [limit]);
 
   const refresh = useCallback(async () => {
+    lastRefreshAt.current = Date.now();
+    // Set before resolving the area so the pull-to-refresh spinner stays up.
+    setRefreshing(true);
     await resolveArea();
+    await requestAreaNews(area.current);
     await load('refresh');
   }, [resolveArea, load]);
 
@@ -109,31 +122,29 @@ export function useSafetyFeed(limit = 20) {
 
   useEffect(() => {
     let cancelled = false;
+    lastRefreshAt.current = Date.now();
     (async () => {
       await resolveArea();
-      if (!cancelled) await load('initial');
+      if (cancelled) return;
+      await load('initial');
+      // Cached rows are on screen; ask the server for fresh ones and reload
+      // only if it actually inserted something.
+      const inserted = await requestAreaNews(area.current);
+      if (!cancelled && inserted > 0) await load('refresh');
     })();
 
-    let reloadTimer: ReturnType<typeof setTimeout> | null = null;
-    const debouncedReload = () => {
-      if (reloadTimer) clearTimeout(reloadTimer);
-      reloadTimer = setTimeout(() => { void load('refresh'); }, 2000);
-    };
-
-    const channelId = `news_items_feed_${Math.random().toString(36).substring(7)}`;
-    const channel = supabase
-      .channel(channelId)
-      .on('postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'news_items' },
-        debouncedReload)
-      .subscribe();
-
-    return () => {
-      cancelled = true;
-      if (reloadTimer) clearTimeout(reloadTimer);
-      void supabase.removeChannel(channel);
-    };
+    return () => { cancelled = true; };
   }, [resolveArea, load]);
+
+  // Refresh when the app comes back to the foreground (at most once a minute).
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (s: AppStateStatus) => {
+      if (s === 'active' && shouldRefreshOnResume(lastRefreshAt.current, Date.now())) {
+        void refresh();
+      }
+    });
+    return () => sub.remove();
+  }, [refresh]);
 
   return useMemo(() => ({
     items,

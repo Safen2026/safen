@@ -1,17 +1,8 @@
-import { parseFeed } from "../_shared/rss.ts";
-import { urlHash } from "../_shared/url.ts";
-
-/** Must match the news-ingest schedule in the pipeline cron migration. */
-export const INGEST_INTERVAL_MINUTES = 30;
-
-/** One day of failed polls. Counted in polls, not time, so it must be
- *  rescaled whenever INGEST_INTERVAL_MINUTES changes. */
-export const MAX_CONSECUTIVE_FAILURES = (24 * 60) / INGEST_INTERVAL_MINUTES;
-
 /** Real Nigerian WordPress feeds are well under 1 MB; 5 MB is headroom, not a
  *  target. Anything bigger is a misconfigured or hostile source. */
 export const MAX_FEED_BYTES = 5 * 1024 * 1024;
 export const MAX_REDIRECTS = 3;
+export const FETCH_TIMEOUT_MS = 8000;
 
 /**
  * Only public https hostnames are fetchable. news_sources is service-role
@@ -80,67 +71,38 @@ export async function readCapped(res: Response, maxBytes: number): Promise<strin
   return new TextDecoder().decode(out);
 }
 
-export interface SourceRow {
-  id: string;
-  name: string;
-  rss_url: string;
-  consecutive_failures: number;
-}
-
-export interface RawInsert {
-  source_id: string;
-  url: string;
-  url_hash: string;
-  title: string;
-  raw_summary: string;
-  published_at: string | null;
-}
-
-export interface IngestDeps {
-  listSources(): Promise<SourceRow[]>;
-  fetchText(url: string): Promise<string>;
-  insertRaw(rows: RawInsert[]): Promise<number>;
-  markSuccess(sourceId: string): Promise<void>;
-  markFailure(sourceId: string, err: string, failuresSoFar: number): Promise<void>;
-}
-
-/** Every source is isolated: a timeout or parse failure on one must never
- *  reduce what the others contribute. */
-export async function ingestAll(
-  deps: IngestDeps,
-): Promise<{ inserted: number; failed: string[] }> {
-  const sources = await deps.listSources();
-  let inserted = 0;
-  const failed: string[] = [];
-
-  for (const src of sources) {
-    try {
-      const xml = await deps.fetchText(src.rss_url);
-      const items = parseFeed(xml);
-
-      const rows: RawInsert[] = [];
-      for (const it of items) {
-        rows.push({
-          source_id: src.id,
-          url: it.url,
-          url_hash: await urlHash(it.url),
-          title: it.title,
-          raw_summary: it.summary,
-          published_at: it.publishedAt,
-        });
+/** Fetches a feed body. Redirects are followed by hand so every hop is
+ *  re-validated, otherwise a public feed could 302 the fetch to an internal
+ *  address. */
+export async function fetchFeedText(
+  url: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<string> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
+  try {
+    let target = assertSafeFeedUrl(url);
+    for (let hop = 0; ; hop++) {
+      const res = await fetchImpl(target, {
+        signal: ctrl.signal,
+        redirect: "manual",
+        headers: { "user-agent": "SafenBot/1.0 (+https://safen.ng)" },
+      });
+      if (res.status >= 300 && res.status < 400) {
+        await res.body?.cancel();
+        const location = res.headers.get("location");
+        if (!location) throw new Error(`HTTP ${res.status} without location`);
+        if (hop >= MAX_REDIRECTS) throw new Error("too many redirects");
+        target = assertSafeFeedUrl(new URL(location, target).href);
+        continue;
       }
-
-      if (rows.length > 0) inserted += await deps.insertRaw(rows);
-      await deps.markSuccess(src.id);
-    } catch (err) {
-      failed.push(src.id);
-      await deps.markFailure(
-        src.id,
-        err instanceof Error ? err.message : String(err),
-        src.consecutive_failures,
-      );
+      if (!res.ok) {
+        await res.body?.cancel();
+        throw new Error(`HTTP ${res.status}`);
+      }
+      return await readCapped(res, MAX_FEED_BYTES);
     }
+  } finally {
+    clearTimeout(timer);
   }
-
-  return { inserted, failed };
 }

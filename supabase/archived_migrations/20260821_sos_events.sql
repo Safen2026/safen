@@ -14,6 +14,7 @@ ALTER TABLE public.sos_events ENABLE ROW LEVEL SECURITY;
 -- Policies
 
 -- Users can read events for their own alerts
+DROP POLICY IF EXISTS "Users can view events for their own alerts" ON public.sos_events;
 CREATE POLICY "Users can view events for their own alerts"
     ON public.sos_events FOR SELECT
     USING (
@@ -25,6 +26,7 @@ CREATE POLICY "Users can view events for their own alerts"
     );
 
 -- Contacts can read events for alerts they have access to
+DROP POLICY IF EXISTS "Contacts can view events for accessible alerts" ON public.sos_events;
 CREATE POLICY "Contacts can view events for accessible alerts"
     ON public.sos_events FOR SELECT
     USING (
@@ -36,6 +38,7 @@ CREATE POLICY "Contacts can view events for accessible alerts"
     );
 
 -- Contacts can insert events
+DROP POLICY IF EXISTS "Contacts can insert events" ON public.sos_events;
 CREATE POLICY "Contacts can insert events"
     ON public.sos_events FOR INSERT
     WITH CHECK (
@@ -47,6 +50,7 @@ CREATE POLICY "Contacts can insert events"
     );
 
 -- The alert owner can also insert events
+DROP POLICY IF EXISTS "Owners can insert events" ON public.sos_events;
 CREATE POLICY "Owners can insert events"
     ON public.sos_events FOR INSERT
     WITH CHECK (
