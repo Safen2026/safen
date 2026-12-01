@@ -30,8 +30,11 @@ const NAMED_ENTITIES: Record<string, string> = {
   quot: '"',
 };
 
+/** Invalid code points and lone surrogates (which Postgres json rejects) stay as raw text. */
 function fromCodePoint(code: number, raw: string): string {
-  return Number.isInteger(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : raw;
+  const valid = Number.isInteger(code) && code > 0 && code <= 0x10ffff &&
+    !(code >= 0xd800 && code <= 0xdfff);
+  return valid ? String.fromCodePoint(code) : raw;
 }
 
 /** Strips tags and decodes entities. `&amp;` goes last so "&amp;#8217;" stays "&#8217;". */

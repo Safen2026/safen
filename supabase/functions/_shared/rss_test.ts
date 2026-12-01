@@ -97,6 +97,12 @@ Deno.test("stripHtml decodes &amp; last, so an escaped entity stays literal", ()
   assertEquals(stripHtml("Fish &amp; chips"), "Fish & chips");
 });
 
+Deno.test("stripHtml leaves surrogate code points as raw text", () => {
+  // A lone surrogate would make Postgres reject the whole upsert batch.
+  assertEquals(stripHtml("bad &#xD800; title"), "bad &#xD800; title");
+  assertEquals(stripHtml("bad &#55357; title"), "bad &#55357; title");
+});
+
 Deno.test("parseFeed decodes entities in titles", () => {
   const xml = `<?xml version="1.0"?><rss><channel><item>` +
     `<title>Troops&#8217; counteroffensive repels bandits &#8211; DHQ</title>` +
