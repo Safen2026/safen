@@ -30,7 +30,10 @@ const CASES: Array<[string, { category: string; severity: string } | null]> = [
   ["Troops neutralise bandits in Zamfara", { category: "banditry", severity: "caution" }],
   ["Navy seizes tanker, arrests 11 in Akwa Ibom", { category: "police_activity", severity: "info" }],
   ["Amotekun operatives intercept stolen cattle in Oyo", { category: "police_activity", severity: "caution" }],
-  ["Residents arrest thief in Ikeja market", null],
+  // An incident word alone is enough; the agency word is optional.
+  ["Residents arrest thief in Ikeja market", { category: "police_activity", severity: "info" }],
+  ["Three arrested with fake N287,000, €18,650, $30,200 in Lagos", { category: "police_activity", severity: "info" }],
+  ["NDLEA intercepts cocaine at Lagos airport", { category: "police_activity", severity: "caution" }],
 ];
 
 Deno.test("classifies headlines as specified", () => {
