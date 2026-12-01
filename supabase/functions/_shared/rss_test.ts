@@ -1,5 +1,5 @@
 import { assertEquals } from "jsr:@std/assert@1";
-import { parseFeed } from "./rss.ts";
+import { parseFeed, stripHtml } from "./rss.ts";
 
 const rss2 = await Deno.readTextFile(
   new URL("./fixtures/rss2-sample.xml", import.meta.url),
@@ -80,4 +80,27 @@ Deno.test("title containing ' - ' mid-text is not cut when source differs", () =
   assertEquals(items[0].title, "Ikeja - Agege road closed");
   assertEquals(items[1].title, "Ikeja - Agege road closed");
   assertEquals(items[1].sourceName, "The Sun Nigeria");
+});
+
+Deno.test("stripHtml decodes numeric and common named entities", () => {
+  assertEquals(stripHtml("Troops&#8217; counteroffensive"), "Troops’ counteroffensive");
+  assertEquals(stripHtml("Troops&#x2019; counteroffensive"), "Troops’ counteroffensive");
+  assertEquals(stripHtml("Bus crash &ndash; NSIB"), "Bus crash – NSIB");
+  assertEquals(
+    stripHtml("&lsquo;a&rsquo; &ldquo;b&rdquo; c&mdash;d e&hellip; it&apos;s x&nbsp;y 1 &lt; 2 &gt; 0 &quot;q&quot;"),
+    "‘a’ “b” c—d e… it's x y 1 < 2 > 0 \"q\"",
+  );
+});
+
+Deno.test("stripHtml decodes &amp; last, so an escaped entity stays literal", () => {
+  assertEquals(stripHtml("Troops&amp;#8217; counteroffensive"), "Troops&#8217; counteroffensive");
+  assertEquals(stripHtml("Fish &amp; chips"), "Fish & chips");
+});
+
+Deno.test("parseFeed decodes entities in titles", () => {
+  const xml = `<?xml version="1.0"?><rss><channel><item>` +
+    `<title>Troops&#8217; counteroffensive repels bandits &#8211; DHQ</title>` +
+    `<link>https://example.ng/a</link><description></description>` +
+    `<pubDate>Sun, 29 Nov 2026 10:00:00 GMT</pubDate></item></channel></rss>`;
+  assertEquals(parseFeed(xml)[0].title, "Troops’ counteroffensive repels bandits – DHQ");
 });

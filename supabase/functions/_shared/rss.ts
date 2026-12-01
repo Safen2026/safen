@@ -15,14 +15,33 @@ const parser = new XMLParser({
   trimValues: true,
 });
 
-function stripHtml(s: string): string {
+const NAMED_ENTITIES: Record<string, string> = {
+  rsquo: "’",
+  lsquo: "‘",
+  rdquo: "”",
+  ldquo: "“",
+  ndash: "–",
+  mdash: "—",
+  hellip: "…",
+  apos: "'",
+  nbsp: " ",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+};
+
+function fromCodePoint(code: number, raw: string): string {
+  return Number.isInteger(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : raw;
+}
+
+/** Strips tags and decodes entities. `&amp;` goes last so "&amp;#8217;" stays "&#8217;". */
+export function stripHtml(s: string): string {
   return s
     .replace(/<[^>]*>/g, "")
-    .replace(/&nbsp;/g, " ")
+    .replace(/&#(\d+);/g, (raw, dec) => fromCodePoint(Number(dec), raw))
+    .replace(/&#x([0-9a-f]+);/gi, (raw, hex) => fromCodePoint(parseInt(hex, 16), raw))
+    .replace(/&([a-z]+);/gi, (raw, name) => NAMED_ENTITIES[name.toLowerCase()] ?? raw)
     .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
     .replace(/\s+/g, " ")
     .trim();
 }
