@@ -1,5 +1,6 @@
 import type { GazetteerTables } from "../_shared/gazetteer.ts";
 import { parseFeed } from "../_shared/rss.ts";
+import { isSameStory, type StoryKey } from "../_shared/similar.ts";
 import {
   areaQuery,
   type BuildContext,
@@ -11,6 +12,9 @@ import {
 export const AREA_FETCH_TTL_SECONDS = 900;
 export const MAX_CONSECUTIVE_FAILURES = 48;
 export const GAZETTEER_TTL_MS = 6 * 60 * 60 * 1000;
+/** How far back stored stories are loaded for the near-duplicate check. */
+export const RECENT_ITEMS_DAYS = 3;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Wraps a loader so a warm isolate reuses the same result object for `ttlMs`.
@@ -43,6 +47,11 @@ export interface RunDeps {
   claim(key: string, ttlSeconds: number): Promise<boolean>;
   listOutlets(): Promise<OutletRow[]>;
   fetchText(url: string): Promise<string>;
+  /** Stored stories for near-duplicate checks: these states, published since `sinceIso`. */
+  listRecentItems(
+    stateCodes: string[],
+    sinceIso: string,
+  ): Promise<{ headline: string; state_code: string; published_at: string }[]>;
   upsertItems(rows: NewsItemInsert[]): Promise<number>;
   markOutletSuccess(id: string): Promise<void>;
   markOutletFailure(id: string, err: string, failuresSoFar: number): Promise<void>;
@@ -65,6 +74,42 @@ async function buildAll(
     if (row) rows.push(row);
   }
   return rows;
+}
+
+/**
+ * Outlets word the same incident differently, so exact dedup keys let it
+ * through many times. Drop a row that reads as the same story as a stored one
+ * or as an earlier row in this batch (rows arrive in precedence order).
+ */
+async function dropNearDuplicates(rows: NewsItemInsert[], deps: RunDeps): Promise<NewsItemInsert[]> {
+  if (!rows.length) return rows;
+  const toKey = (r: { headline: string; state_code: string | null; published_at: string }): StoryKey => ({
+    title: r.headline,
+    state_code: r.state_code,
+    published_at: r.published_at,
+  });
+
+  let stored: StoryKey[] = [];
+  const states = [...new Set(rows.map((r) => r.state_code).filter((s): s is string => !!s))];
+  if (states.length) {
+    const since = new Date(deps.now().getTime() - RECENT_ITEMS_DAYS * DAY_MS).toISOString();
+    try {
+      stored = (await deps.listRecentItems(states, since)).map(toKey);
+    } catch (err) {
+      // The check is a nicety; never lose a batch over it.
+      console.error("fetch-area-news: listRecentItems failed, skipping stored-item check:", err);
+    }
+  }
+
+  const kept: NewsItemInsert[] = [];
+  const keptKeys: StoryKey[] = [];
+  for (const row of rows) {
+    const key = toKey(row);
+    if (stored.some((s) => isSameStory(key, s)) || keptKeys.some((k) => isSameStory(key, k))) continue;
+    kept.push(row);
+    keptKeys.push(key);
+  }
+  return kept;
 }
 
 export async function runAreaFetch(
@@ -157,7 +202,7 @@ export async function runAreaFetch(
     for (const row of d.rows) if (!byKey.has(row.dedup_key)) byKey.set(row.dedup_key, row);
   }
 
-  const rows = [...byKey.values()];
+  const rows = await dropNearDuplicates([...byKey.values()], deps);
   const inserted = rows.length ? await deps.upsertItems(rows) : 0;
   return { inserted, ran };
 }

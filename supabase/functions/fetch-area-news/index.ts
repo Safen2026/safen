@@ -63,6 +63,18 @@ Deno.serve(async (req) => {
 
     fetchText: (url) => fetchFeedText(url),
 
+    async listRecentItems(stateCodes, sinceIso) {
+      const { data, error } = await db
+        .from("news_items")
+        .select("headline, state_code, published_at")
+        .in("state_code", stateCodes)
+        .gte("published_at", sinceIso)
+        .is("unpublished_at", null)
+        .limit(1000);
+      if (error) throw error;
+      return data ?? [];
+    },
+
     async upsertItems(rows) {
       const { data, error } = await db
         .from("news_items")

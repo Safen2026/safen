@@ -36,6 +36,7 @@ interface Fake {
   successes: string[];
   failures: { id: string; failuresSoFar: number }[];
   ttls: number[];
+  recentCalls: { stateCodes: string[]; sinceIso: string }[];
 }
 
 function fake(over: Partial<RunDeps> = {}, claimResult = true): Fake {
@@ -46,6 +47,7 @@ function fake(over: Partial<RunDeps> = {}, claimResult = true): Fake {
     successes: [],
     failures: [],
     ttls: [],
+    recentCalls: [],
     deps: undefined as unknown as RunDeps,
   };
   f.deps = {
@@ -59,6 +61,10 @@ function fake(over: Partial<RunDeps> = {}, claimResult = true): Fake {
     fetchText: (url) => {
       f.fetched.push(url);
       return Promise.resolve(rss("Gunmen kidnap 5 in Ikeja, Lagos"));
+    },
+    listRecentItems: (stateCodes, sinceIso) => {
+      f.recentCalls.push({ stateCodes, sinceIso });
+      return Promise.resolve([]);
     },
     upsertItems: (rows) => {
       f.upserts.push(rows);
@@ -164,6 +170,53 @@ Deno.test("lga placement wins over state placement regardless of claim order", a
   assertEquals(f.upserts.length, 1);
   assertEquals(f.upserts[0].length, 1);
   assertEquals(f.upserts[0][0].lga_code, "LA-ikeja");
+});
+
+const LGA_TITLE = "Gunmen kidnap 12 traders at Ikeja market in Lagos";
+const STATE_TITLE = "Gunmen abduct 12 traders from Ikeja market, Lagos";
+
+Deno.test("a candidate similar to a stored story is not upserted", async () => {
+  const f = fake({ fetchText: () => Promise.resolve(rss(LGA_TITLE)) });
+  f.deps.listRecentItems = (stateCodes, sinceIso) => {
+    f.recentCalls.push({ stateCodes, sinceIso });
+    return Promise.resolve([
+      { headline: STATE_TITLE, state_code: "LA", published_at: "2026-11-29T08:00:00Z" },
+    ]);
+  };
+  const res = await runAreaFetch({ stateCode: "LA", lgaCode: "LA-ikeja" }, f.deps);
+  assertEquals(res.inserted, 0);
+  assertEquals(f.upserts, []);
+  assertEquals(f.recentCalls, [{
+    stateCodes: ["LA"],
+    sinceIso: new Date(NOW.getTime() - 3 * 24 * 60 * 60 * 1000).toISOString(),
+  }]);
+});
+
+Deno.test("similar candidates in one batch: only the higher-precedence one is upserted", async () => {
+  const f = fake({
+    // State key resolves first; precedence must still favour the lga feed.
+    claim: async (key) => {
+      if (key.startsWith("lga:")) await new Promise((r) => setTimeout(r, 20));
+      return key !== "outlets";
+    },
+    fetchText: (url) => Promise.resolve(rss(url.includes("Ikeja") ? LGA_TITLE : STATE_TITLE)),
+  });
+  const res = await runAreaFetch({ stateCode: "LA", lgaCode: "LA-ikeja" }, f.deps);
+  assertEquals(res.ran, ["lga:LA-ikeja", "state:LA"]);
+  assertEquals(f.upserts.length, 1);
+  assertEquals(f.upserts[0].map((r) => r.headline), [LGA_TITLE]);
+  assertEquals(res.inserted, 1);
+});
+
+Deno.test("listRecentItems failing still upserts the batch", async () => {
+  const f = fake({
+    fetchText: () => Promise.resolve(rss(LGA_TITLE)),
+    listRecentItems: () => Promise.reject(new Error("db down")),
+  });
+  const res = await runAreaFetch({ stateCode: "LA", lgaCode: "LA-ikeja" }, f.deps);
+  assertEquals(f.upserts.length, 1);
+  assertEquals(f.upserts[0].map((r) => r.headline), [LGA_TITLE]);
+  assertEquals(res.inserted, 1);
 });
 
 Deno.test("cachedLoader reuses the same object within the TTL and reloads after", async () => {
