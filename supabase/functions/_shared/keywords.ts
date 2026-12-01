@@ -22,20 +22,27 @@ export type Severity = "info" | "caution" | "warning";
 const word = (alternatives: string) => new RegExp(`\\b(?:${alternatives})\\b`, "i");
 
 const EXCLUSIONS = word(
-  "super eagles|falcons|afcon|premier league|npfl|nollywood|bbnaija|big brother|striker|goalkeeper|fixture|box office|album",
+  "eagles|falcons|afcon|premier league|npfl|nollywood|bbnaija|big brother|striker|goalkeeper|fixture|box office|album",
 );
 
-// police_activity fires on an incident word; appointments, policy talk and
-// statements carry none, so they are not safety stories. The agency word is
-// optional ("Three arrested with fake naira in Lagos" names no agency).
-/** Agencies whose incidents land in police_activity. Documentation only: not required to match. */
-export const SECURITY_AGENCY = word("police|dss|nscdc|ndlea|army|troops|soldiers|navy|amotekun|operatives");
-const POLICE_INCIDENT = word(
-  "arrest\\w*|raid\\w*|rescu\\w*|bust\\w*|nab\\w*|seiz\\w*|recover\\w*|manhunt|shoot\\w*|shot|kill\\w*|clash\\w*|intercept\\w*|parade\\w*|dislodg\\w*|neutrali[sz]\\w*|repel\\w*|foil\\w*",
+// police_activity: an unambiguous incident verb fires alone. An ambiguous one
+// ("Naira recovers", "Senators clash", "Actress shoots") fires only next to a
+// security agency. Appointments, policy talk and statements carry neither.
+const SECURITY_AGENCY = word("police|dss|nscdc|ndlea|army|troops|soldiers|navy|amotekun|operatives");
+const POLICE_UNAMBIGUOUS = word(
+  "(?<!cardiac )arrest\\w*|raid\\w*|nab\\w*|bust\\w*|seiz\\w*|manhunt|intercept\\w*|dislodg\\w*|neutrali[sz]\\w*|repel\\w*",
 );
+const POLICE_AMBIGUOUS = word("recover\\w*|rescu\\w*|clash\\w*|shoot\\w*|shot|parade\\w*|foil\\w*|kill\\w*");
+
+const isPoliceIncident = (text: string) =>
+  POLICE_UNAMBIGUOUS.test(text) || (SECURITY_AGENCY.test(text) && POLICE_AMBIGUOUS.test(text));
+
+type Rule =
+  | { category: Category; pattern: RegExp }
+  | { category: Category; match: (text: string) => boolean };
 
 // Order matters: first match wins.
-const RULES: Array<{ category: Category; pattern: RegExp }> = [
+const RULES: Rule[] = [
   { category: "terrorism", pattern: word("boko haram|iswap|insurgents?|terroris\\w*|bomb(?:s|ed|ing|ings|er|ers)?|jihadist\\w*|ied") },
   { category: "kidnapping", pattern: word("kidnap\\w*|abduct\\w*|ransom") },
   { category: "banditry", pattern: word("bandit\\w*") },
@@ -52,7 +59,7 @@ const RULES: Array<{ category: Category; pattern: RegExp }> = [
   { category: "flood", pattern: word("flood\\w*|submerged|submerges") },
   { category: "road_incident", pattern: word("accident\\w*|crash\\w*|collision\\w*|collid\\w*|road closure|gridlock|frsc") },
   { category: "fraud_scam", pattern: word("fraud\\w*|scam\\w*|yahoo boys|efcc") },
-  { category: "police_activity", pattern: POLICE_INCIDENT },
+  { category: "police_activity", match: isPoliceIncident },
 ];
 
 const INFO = word("arrest\\w*|paraded|arraign\\w*|court|sentenced|remanded|convicted|rescued");
@@ -64,7 +71,7 @@ export function classifyByKeywords(
   text: string,
 ): { category: Category; severity: Severity } | null {
   if (EXCLUSIONS.test(text)) return null;
-  const rule = RULES.find((r) => r.pattern.test(text));
+  const rule = RULES.find((r) => "match" in r ? r.match(text) : r.pattern.test(text));
   if (!rule) return null;
   const severity: Severity = WARNING.test(text) ? "warning" : INFO.test(text) ? "info" : "caution";
   return { category: rule.category, severity };

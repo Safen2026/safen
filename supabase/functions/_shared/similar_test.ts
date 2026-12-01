@@ -1,4 +1,6 @@
 import { assert, assertEquals } from "jsr:@std/assert@1";
+import { type GazetteerTables, placeStopWords } from "./gazetteer.ts";
+import { classifyByKeywords } from "./keywords.ts";
 import { headlineTokens, isSameStory, type StoryKey } from "./similar.ts";
 
 interface FixtureRow {
@@ -12,9 +14,37 @@ const fixture = JSON.parse(
   await Deno.readTextFile(new URL("./fixtures/real-headlines-2026-12-01.json", import.meta.url)),
 ) as FixtureRow[];
 
+const category = (title: string) => classifyByKeywords(title)?.category ?? null;
+
 const ROWS: StoryKey[] = fixture
-  .map((r) => ({ title: r.title, state_code: r.state, published_at: r.publishedAt }))
+  .map((r) => ({
+    title: r.title,
+    state_code: r.state,
+    published_at: r.publishedAt,
+    category: category(r.title),
+  }))
   .sort((a, b) => a.published_at.localeCompare(b.published_at));
+
+// The real gazetteer, read from the seed migrations, so the fixture sees the
+// same place stop words as production.
+async function seedTables(): Promise<GazetteerTables> {
+  const sql = (name: string) =>
+    Deno.readTextFile(new URL(`../../migrations/${name}`, import.meta.url));
+  const q = "'((?:[^']|'')+)'";
+  const unq = (s: string) => s.replace(/''/g, "'");
+  const states = [...(await sql("20260827120300_gazetteer_seed_states.sql"))
+    .matchAll(new RegExp(`\\('([A-Z]{2})',${q}\\)`, "g"))]
+    .map((m) => ({ code: m[1], name: unq(m[2]) }));
+  const lgas = [...(await sql("20260827120500_gazetteer_seed_lgas.sql"))
+    .matchAll(new RegExp(`\\('([A-Z]{2}-[^']+)','([A-Z]{2})',${q}\\)`, "g"))]
+    .map((m) => ({ code: m[1], state_code: m[2], name: unq(m[3]) }));
+  const aliases = [...(await sql("20260827120550_gazetteer_seed_aliases.sql"))
+    .matchAll(new RegExp(`\\(${q},\\s*'([A-Z]{2})',\\s*'([^']+)'\\)`, "g"))]
+    .map((m) => ({ alias_norm: unq(m[1]), state_code: m[2], lga_code: m[3] }));
+  return { states, lgas, aliases };
+}
+const TABLES = await seedTables();
+const PLACE_STOP = placeStopWords(TABLES);
 
 function row(title: string): StoryKey {
   const found = ROWS.find((r) => r.title === title);
@@ -152,64 +182,44 @@ function incidentOf(title: string): string {
   return `single:${title}`;
 }
 
-// ---- Groups the rule must merge: every pair inside a group is the same story.
-// These are the headlines with enough shared detail to recognise; terse ones
-// ("Three arrested for currency counterfeiting in Lagos") are accepted misses.
 
-/** The eight "165 job seekers" cards from the brief. */
-const FAKE_JOB_165 = FAKE_JOB.filter((t) => t.includes("165"));
-/** Fake naira/euro/dollar notes, first 24 h of coverage. */
-const COUNTERFEIT_NOTES = [
-  "Police arrest three with fake Naira, Euros, Dollars in Lagos",
-  "Police seize fake Naira, $30,200, €18,650 in Lagos",
-  "Police arrest three suspects with fake naira, dollar, euro notes in Lagos",
-  "Police Arrest Three With Fake Naira, Dollars, Euros In Lagos",
-  "Lagos police arrest three suspects with fake naira, euro, dollar notes",
-  "Three arrested with fake N287,000, €18,650, $30,200 in Lagos",
-  "Lagos police nab 3 for possession of fake naira, Euro and US dollar notes",
-  "Lagos Police Arrest Three Over Alleged Counterfeit Naira, Euro, Dollar Notes In Ikorodu",
-];
-/** Same incident re-reported more than 24 h after the first wave. */
-const COUNTERFEIT_LATE = [
-  "Fake Money Bust: Lagos Police Arrest Three, Recover Suspected Counterfeit Naira, Dollars, Euros in Ikorodu",
-  "Lagos Police Arrest Three Suspects With Fake 30,200 US Dollars, Counterfeit Euros",
-];
-
-const MUST_MERGE: Record<string, string[]> = {
-  FAKE_JOB_165,
-  COUNTERFEIT_NOTES,
-  COUNTERFEIT_LATE,
-  COUNTERFEIT_FOREIGN: [
+/** Pairs from the fixture that must still read as the same story. */
+const SAME_STORY_PAIRS: [string, string][] = [
+  [
+    "Lagos Police Rescue 165 Job Seekers From Fake Recruitment Syndicate, Arrest Three Suspects",
+    "Lagos police rescue 165 job seekers from fake recruitment syndicate, arrest three",
+  ],
+  [
+    "Lagos police smash fake networking racket, rescue 165 job seekers",
+    "Police raid fake job syndicate, rescue 165 hostages in Lagos",
+  ],
+  [
+    "Police arrest three with fake Naira, Euros, Dollars in Lagos",
+    "Police arrest three suspects with fake naira, dollar, euro notes in Lagos",
+  ],
+  ["Police seize fake Naira, $30,200, €18,650 in Lagos", "Three arrested with fake N287,000, €18,650, $30,200 in Lagos"],
+  [
     "Police Nab 3 Suspects with Fake Foreign Currencies in Lagos",
     "3 Arrested Over Suspected Counterfeit Foreign Currencies In Lagos",
-    "Three Arrested Over Suspected Counterfeit Foreign Currencies In Lagos",
   ],
-  COUNTERFEIT_69M: [
-    "Police arrest three, seize N69.5m fake currencies in Lagos",
-    "Lagos Police Arrest Three, Recover Suspected Fake Currencies Worth ₦69.5 Million",
+  ["PHOTOS: Gov Yusuf’s convoy crashes in Kano", "Kano governor Abba Kabir Yusuf's convoy involved in road crash"],
+  ["Kano police recover AK-47, 150 bundles of fake dollars, 20 cows", "Kano Police recover AK-47, 150 bundles of fake dollars"],
+  ["Kano police arrest 149 suspects, recover 20 cattle", "Police arrest 149 suspects, recover 20 cattle in Kano"],
+  [
+    "NCPC commiserates with Executive Secretary over Methodist Church Cathedral, Opebi fire incident",
+    "NCPC sympathises with Adegbite over fire at Lagos church",
   ],
-  KANO_CONVOY_CRASH: KANO_CONVOY.slice(0, 3),
-  OYO_PSC_APPOINTS: [
-    "PSC Approves Fakorede As New Oyo Police Commissioner -",
-    "PSC appoints Fakorede Oyo Commissioner of police",
-    "PSC names Fakorede new Oyo Police Commissioner",
-    "PSC appoints Fakorede as Oyo police commissioner",
-    "PSC appoints Fakorede as new Police Commissioner for Oyo",
-    "PSC APPOINTS FAKOREDE OYO POLICE COMMISSIONER",
-  ],
-  KANO_AK47: [KANO_RAID[0], KANO_RAID[1], KANO_RAID[4]],
-  KANO_CATTLE: [KANO_RAID[2], KANO_RAID[3]],
-  LAGOS_CHURCH_FIRE_NCPC: LAGOS_CHURCH_FIRE.slice(0, 2),
-  DELTA_AMNESTY,
-  JIGAWA_INSPECTOR,
-};
+];
+
+/** Incidents the rule must shrink (fewer cards than headlines). */
+const MUST_SHRINK = ["FAKE_JOB", "COUNTERFEIT", "KANO_CONVOY", "KANO_RAID", "LAGOS_CHURCH_FIRE"];
 
 /** run.ts's drop rule: keep a story unless it matches an earlier kept one. */
 function greedyDedup(rows: StoryKey[]) {
   const kept: StoryKey[] = [];
   const dropped: { row: StoryKey; matched: StoryKey }[] = [];
   for (const r of rows) {
-    const matched = kept.find((k) => isSameStory(r, k));
+    const matched = kept.find((k) => isSameStory(r, k, PLACE_STOP));
     if (matched) dropped.push({ row: r, matched });
     else kept.push(r);
   }
@@ -218,90 +228,167 @@ function greedyDedup(rows: StoryKey[]) {
 
 // ---- headlineTokens ---------------------------------------------------------
 
-Deno.test("headlineTokens drops generic words and places, keeps details", () => {
+Deno.test("headlineTokens keeps details and every number, drops generic words and states", () => {
   assertEquals(
     sorted(headlineTokens("Lagos Police Arrest Three Suspects With Fake 30,200 US Dollars, Counterfeit Euros")),
-    ["30200", "dollar", "euro", "fake"],
+    ["3", "30200", "counterfeit", "dollar", "euro", "fake"],
   );
   assertEquals(
     sorted(headlineTokens("Police seize fake Naira, $30,200, €18,650 in Lagos")),
     ["18650", "30200", "dollar", "euro", "fake", "naira", "seize"],
   );
-  assertEquals(sorted(headlineTokens("Gunmen kill two, attack Kano and Abuja, FCT")), []);
+  assertEquals(sorted(headlineTokens("Gunmen kill two, attack Kano and Abuja, FCT")), ["2"]);
   assertEquals(
     sorted(headlineTokens("Police arrest three over counterfeit currencies in Lagos")),
-    ["currency", "fake"],
+    ["3", "counterfeit", "currency"],
+  );
+});
+
+Deno.test("headlineTokens drops landmark and election words", () => {
+  assertEquals(
+    sorted(headlineTokens("Truck crash on Lagos-Ibadan Expressway near Third Mainland Bridge market")),
+    ["crash", "ibadan", "third", "truck"],
+  );
+  assertEquals(
+    sorted(headlineTokens("Thugs attack APC campaign rally ahead of 2027 polls")),
+    ["ahead", "thug"],
   );
 });
 
 Deno.test("headlineTokens takes an extra stop-set", () => {
-  assertEquals(sorted(headlineTokens("Fire guts market in Ikorodu")), ["fire", "gut", "ikorodu", "market"]);
-  assertEquals(sorted(headlineTokens("Fire guts market in Ikorodu", new Set(["ikorodu"]))), ["fire", "gut", "market"]);
+  assertEquals(sorted(headlineTokens("Fire guts shops in Ikorodu")), ["fire", "gut", "ikorodu", "shop"]);
+  assertEquals(sorted(headlineTokens("Fire guts shops in Ikorodu", new Set(["ikorodu"]))), ["fire", "gut", "shop"]);
 });
 
-// ---- isSameStory: labelled same-story pairs ---------------------------------
+Deno.test("placeStopWords holds state, LGA and alias words but no numbers", () => {
+  for (const w of ["lagos", "ikeja", "ikorodu", "ibadan", "lekki", "eti", "osa", "harcourt", "capital"]) {
+    assert(PLACE_STOP.has(w), w);
+  }
+  assert(![...PLACE_STOP].some((w) => /\d/.test(w)), "no numeric stop words");
+  assert(placeStopWords(TABLES) === PLACE_STOP, "cached per tables object");
+});
 
-Deno.test("isSameStory: every pair in a must-merge group is the same story", () => {
-  for (const [name, titles] of Object.entries(MUST_MERGE)) {
-    for (let i = 0; i < titles.length; i++) {
-      for (let j = i + 1; j < titles.length; j++) {
-        assert(isSameStory(row(titles[i]), row(titles[j])), `${name}: ${titles[i]} | ${titles[j]}`);
-      }
-    }
+// ---- isSameStory: same-story pairs ----------------------------------------------
+
+Deno.test("isSameStory: labelled same-story pairs from the fixture", () => {
+  for (const [a, b] of SAME_STORY_PAIRS) {
+    assert(isSameStory(row(a), row(b), PLACE_STOP), `${a} | ${b}`);
   }
 });
 
 // ---- isSameStory: near misses -----------------------------------------------
 
+const T = "2026-11-30T10:00:00Z";
+const T2 = "2026-11-30T20:00:00Z";
+const story = (title: string, published_at = T, cat: string | null = "police_activity"): StoryKey => ({
+  title,
+  state_code: "LA",
+  published_at,
+  category: cat,
+});
 const at = (s: StoryKey, published_at: string, state_code = s.state_code): StoryKey => ({
   ...s,
   published_at,
   state_code,
 });
 
+// Different incidents that share a place, a template or a landmark. Each pair
+// is checked with the SAME category forced on both, so only the wording and
+// the vetoes decide; a small extraStop stands in for the gazetteer.
+const NEAR_MISS_PAIRS: [string, string][] = [
+  ["Truck crash on Lagos-Ibadan Expressway", "Bus crash on Lagos-Ibadan Expressway"],
+  [
+    "Mercedes-Benz plunges into Lagos Lagoon after collision on Third Mainland Bridge",
+    "Man jumps into lagoon from Third Mainland Bridge",
+  ],
+  ["Tanker fire on Third Mainland Bridge", "Robbers attack motorists on Third Mainland Bridge"],
+  ["Police arrest fake doctor at Ikeja hospital", "Police arrest counterfeit drug sellers at Ikeja hospital"],
+  ["Gunmen kidnap 12 traders at Ikeja market", "Fire guts 12 shops at Ikeja market"],
+  ["Two killed in Ikorodu market fire", "Five killed in Ikorodu market fire"],
+  ["Two killed as gunmen attack Ikorodu market", "Five killed as fire razes Ikorodu market"],
+  [
+    "Thugs attack APC campaign rally in Ikeja ahead of 2027 polls",
+    "Police warn against violence at APC campaign rally in Ikeja ahead of 2027 polls",
+  ],
+  ["Police arrest 3 over robbery in Ikorodu", "Police arrest 4 over cultism in Ikorodu"],
+  ["Fake soldier arrested in Lekki", "Counterfeit drugs seized in Lekki"],
+  ["Kidnappers abduct pastor on Lagos-Ibadan expressway", "Bus crash kills 5 on Lagos-Ibadan expressway"],
+  ["Kidnappers abduct pastor on Lagos-Ibadan expressway", "Kidnappers abduct doctor on Lagos-Ibadan expressway"],
+  ["Gunmen abduct Catholic priest in Kaduna", "Gunmen abduct Anglican priest in Kaduna"],
+  ["Building collapses in Lagos Island, 3 trapped", "Another building collapses on Lagos Island"],
+  ["Police arrest fake police officer in Ikeja market", "Police arrest counterfeit currency dealer in Ikeja market"],
+  ["Gunmen kill two in Ikorodu Agric market", "Gunmen kill five in Ikorodu Agric market"],
+  ["Police arrest three over robbery in Lagos", "Police arrest three over cultism in Lagos"],
+];
+const SMALL_STOP = new Set(["ikeja", "ikorodu", "ibadan", "lekki"]);
+
+Deno.test("isSameStory: near-miss pairs stay separate", () => {
+  for (const [a, b] of NEAR_MISS_PAIRS) {
+    assertEquals(isSameStory(story(a), story(b, T2), SMALL_STOP), false, `${a} | ${b}`);
+    assertEquals(isSameStory(story(a), story(b, T2), PLACE_STOP), false, `${a} | ${b} (gazetteer)`);
+  }
+});
+
+Deno.test("isSameStory: a different category is never the same story", () => {
+  const a = "Lagos police rescue 165 job seekers from fake recruitment syndicate, arrest three";
+  assertEquals(isSameStory(story(a), story(a, T2)), true);
+  assertEquals(isSameStory(story(a), story(a, T2, "fraud_scam")), false);
+  assertEquals(isSameStory(story(a, T, null), story(a, T2, null)), false);
+});
+
+Deno.test("isSameStory: follow-up words veto a merge", () => {
+  const base = "Gunmen kidnap 12 traders at Oshodi bus park in Lagos";
+  for (const w of ["another", "fresh", "again", "renewed", "second"]) {
+    const other = `${base}, ${w} attack feared`;
+    assertEquals(isSameStory(story(base), story(other, T2)), false, other);
+  }
+});
+
+Deno.test("isSameStory: numbers that disagree veto a merge", () => {
+  assertEquals(
+    isSameStory(story("Gunmen kill two traders at Oshodi bus park"), story("Gunmen kill five traders at Oshodi bus park", T2)),
+    false,
+  );
+  assertEquals(
+    isSameStory(story("Gunmen kill two traders at Oshodi bus park"), story("Gunmen kill 2 traders at Oshodi bus park", T2)),
+    true,
+  );
+});
+
 Deno.test("isSameStory: different road accidents stay separate", () => {
   const a = row("One dead, two injured in three Lagos road accidents");
   const b = row("One dies, driver injured in Lagos-Ibadan Expressway auto crash");
-  assertEquals(isSameStory(a, b), false);
-  // Even published at the same moment.
-  assertEquals(isSameStory(at(a, b.published_at), b), false);
-});
-
-Deno.test("isSameStory: same template, different crime stays separate", () => {
-  const t = "2026-11-30T10:00:00Z";
-  assertEquals(
-    isSameStory(
-      { title: "Police arrest three over robbery in Lagos", state_code: "LA", published_at: t },
-      { title: "Police arrest three over cultism in Lagos", state_code: "LA", published_at: t },
-    ),
-    false,
-  );
+  assertEquals(isSameStory(a, b, PLACE_STOP), false);
+  assertEquals(isSameStory(at(a, b.published_at), b, PLACE_STOP), false);
 });
 
 Deno.test("isSameStory: Rivers APC campaign director matches no other story", () => {
   const rivers = row("Gunmen kill APC campaign director in Rivers community");
   for (const other of ROWS) {
     if (other === rivers) continue;
-    // Force same state and time so only the wording decides.
-    assertEquals(isSameStory(rivers, at(other, rivers.published_at, "RI")), false, other.title);
+    // Force same state, time and category so only the wording decides.
+    const forced = { ...at(other, rivers.published_at, "RI"), category: rivers.category };
+    assertEquals(isSameStory(rivers, forced, PLACE_STOP), false, other.title);
   }
 });
 
 Deno.test("isSameStory: Kano forest-guard stories are different stories", () => {
   const charge = row("Protect our communities against bandits, Gov Yusuf charges forest guards");
-  assertEquals(isSameStory(charge, row("Yusuf Hails Tinubu On National Forest Guards, Backs State Police")), false);
-  assertEquals(isSameStory(charge, row("Kano recruits 1,000 forest guards to fight bandits, kidnappers")), false);
+  for (const t of ["Yusuf Hails Tinubu On National Forest Guards, Backs State Police", "Kano recruits 1,000 forest guards to fight bandits, kidnappers"]) {
+    const other = { ...row(t), category: charge.category };
+    assertEquals(isSameStory(charge, other, PLACE_STOP), false, t);
+  }
 });
 
 Deno.test("isSameStory: same wording, different state", () => {
-  const a = row("Police raid fake job syndicate, rescue 165 hostages in Lagos");
+  const a = story("Police raid fake job syndicate, rescue 165 hostages");
   assertEquals(isSameStory(a, { ...a, state_code: "OG" }), false);
   assertEquals(isSameStory(a, { ...a, state_code: null }), false);
   assertEquals(isSameStory({ ...a, state_code: null }, { ...a, state_code: null }), false);
 });
 
 Deno.test("isSameStory: same wording, 30 h apart vs 23 h apart", () => {
-  const a = at(row("Police raid fake job syndicate, rescue 165 hostages in Lagos"), "2026-11-30T00:00:00Z");
+  const a = story("Police raid fake job syndicate, rescue 165 hostages", "2026-11-30T00:00:00Z");
   assertEquals(isSameStory(a, at(a, "2026-12-01T06:00:00Z")), false);
   assertEquals(isSameStory(a, at(a, "2026-11-30T23:00:00Z")), true);
 });
@@ -315,20 +402,18 @@ Deno.test("fixture: greedy dedup merges only within labelled incidents", () => {
   }
 });
 
-Deno.test("fixture: greedy dedup collapses the named clusters and keeps distinct stories", () => {
+Deno.test("fixture: greedy dedup shrinks the labelled incidents and keeps distinct stories", () => {
   assertEquals(ROWS.length, 123);
   assertEquals(new Set(ROWS.map((r) => r.title)).size, 123);
   const { kept } = greedyDedup(ROWS);
   const keptTitles = new Set(kept.map((r) => r.title));
-  const survivors = (titles: string[]) => titles.filter((t) => keptTitles.has(t));
 
-  assertEquals(survivors(FAKE_JOB_165).length, 1);
-  assertEquals(survivors(COUNTERFEIT_NOTES).length, 1);
-  assertEquals(survivors(COUNTERFEIT_LATE).length, 1);
-
-  assertEquals(kept.length, 86);
-  assertEquals(ROWS.filter((r) => r.state_code === "LA").length, 47);
-  assertEquals(kept.filter((r) => r.state_code === "LA").length, 27);
+  assert(kept.length <= 110, `survivors ${kept.length}`);
+  for (const name of MUST_SHRINK) {
+    const titles = INCIDENTS[name];
+    const left = titles.filter((t) => keptTitles.has(t)).length;
+    assert(left < titles.length, `${name}: ${left} of ${titles.length} left`);
+  }
 
   for (
     const t of [

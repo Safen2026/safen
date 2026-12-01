@@ -172,15 +172,16 @@ Deno.test("lga placement wins over state placement regardless of claim order", a
   assertEquals(f.upserts[0][0].lga_code, "LA-ikeja");
 });
 
-const LGA_TITLE = "Gunmen kidnap 12 traders at Ikeja market in Lagos";
-const STATE_TITLE = "Gunmen abduct 12 traders from Ikeja market, Lagos";
+// Ikeja (an LGA) and "quarry" aside, the shared detail is 12 Chinese miners.
+const LGA_TITLE = "Gunmen kidnap 12 Chinese miners at Ikeja quarry in Lagos";
+const STATE_TITLE = "Gunmen abduct 12 Chinese miners from Ikeja quarry, Lagos";
 
 Deno.test("a candidate similar to a stored story is not upserted", async () => {
   const f = fake({ fetchText: () => Promise.resolve(rss(LGA_TITLE)) });
   f.deps.listRecentItems = (stateCodes, sinceIso) => {
     f.recentCalls.push({ stateCodes, sinceIso });
     return Promise.resolve([
-      { headline: STATE_TITLE, state_code: "LA", published_at: "2026-11-29T08:00:00Z" },
+      { headline: STATE_TITLE, state_code: "LA", published_at: "2026-11-29T08:00:00Z", category: "kidnapping" },
     ]);
   };
   const res = await runAreaFetch({ stateCode: "LA", lgaCode: "LA-ikeja" }, f.deps);
@@ -190,6 +191,16 @@ Deno.test("a candidate similar to a stored story is not upserted", async () => {
     stateCodes: ["LA"],
     sinceIso: new Date(NOW.getTime() - 3 * 24 * 60 * 60 * 1000).toISOString(),
   }]);
+});
+
+Deno.test("a stored story in another category does not block a candidate", async () => {
+  const f = fake({ fetchText: () => Promise.resolve(rss(LGA_TITLE)) });
+  f.deps.listRecentItems = () =>
+    Promise.resolve([
+      { headline: STATE_TITLE, state_code: "LA", published_at: "2026-11-29T08:00:00Z", category: "fire" },
+    ]);
+  const res = await runAreaFetch({ stateCode: "LA", lgaCode: "LA-ikeja" }, f.deps);
+  assertEquals(res.inserted, 1);
 });
 
 Deno.test("similar candidates in one batch: only the higher-precedence one is upserted", async () => {

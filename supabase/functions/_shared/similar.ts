@@ -6,10 +6,14 @@
 // merging two different incidents hides a real one, which is worse than
 // showing a duplicate.
 
-// Tuned on _shared/fixtures/real-headlines-2026-12-01.json (123 real stories).
-// At 0.5 every merge in the fixture is a true duplicate. Lowering it to 0.43
-// would merge different Kano forest-guard stories; raising it would lose
-// genuine duplicates that sit at exactly 0.5.
+// Two stories merge only when ALL hold: same state, same category, published
+// within 24 h, no follow-up word (another, fresh, ...), numbers that agree
+// when both carry numbers, at least 3 shared distinctive tokens, and an
+// overlap coefficient of at least 0.5. Places and landmarks never count as
+// shared evidence: they say where, not what happened.
+//
+// 0.5 was tuned on _shared/fixtures/real-headlines-2026-12-01.json (123 real
+// stories); 0.43 would merge different Kano forest-guard stories.
 
 /** Stories further apart than this are never the same story. */
 export const SAME_STORY_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -39,9 +43,15 @@ const GENERIC = [
   "gunmen", "kill", "killed", "killing", "killer", "attack", "attacked", "dead", "death", "die",
   "died", "injured", "rescue", "rescued", "victim", "man", "men", "woman", "women",
   "person", "people", "resident", "community", "state", "nigeria", "nigerian", "federal",
-  "government", "govt", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
-  "ten", "dozen", "several", "million", "billion", "breaking", "photo", "video",
+  "government", "govt", "dozen", "several", "million", "billion", "breaking", "photo", "video",
   "update", "report",
+  // Landmarks: two incidents on the same bridge or in the same market are
+  // still two incidents.
+  "expressway", "highway", "road", "street", "bridge", "mainland", "island", "lagoon", "market",
+  "junction", "estate", "village", "town", "city", "area", "hospital", "airport", "park",
+  "motor", "garage",
+  // Election vocabulary every campaign story shares.
+  "apc", "pdp", "lp", "campaign", "rally", "poll", "polls", "election", "2027",
 ];
 
 // Nigerian state names (tokenised, stemmed) plus Lagos/Abuja/FCT.
@@ -52,7 +62,13 @@ const PLACES = [
   "plateau", "sokoto", "taraba", "yobe", "zamfara", "abuja", "fct",
 ];
 
-const SYNONYMS: Record<string, string> = { counterfeit: "fake", counterfeiting: "fake" };
+const NUMBER_WORDS: Record<string, string> = {
+  one: "1", two: "2", three: "3", four: "4", five: "5",
+  six: "6", seven: "7", eight: "8", nine: "9", ten: "10",
+};
+
+/** A follow-up word means a new event, not a re-report of the old one. */
+const FOLLOW_UP = /\b(?:another|fresh|again|renewed|second)\b/i;
 
 const DROP = new Set([...STOPWORDS, ...GENERIC, ...PLACES]);
 
@@ -80,13 +96,14 @@ export function headlineTokens(title: string, extraStop?: ReadonlySet<string>): 
   const out = new Set<string>();
   for (const raw of text.split(/[^a-z0-9]+/)) {
     if (!raw) continue;
-    // Size suffixes: 695m → 695, 2bn → 2 (then dropped as a small count).
-    const num = /^(\d+)(?:m|bn|k)?$/.exec(raw);
+    // Every number is evidence ("two killed" vs "five killed"). Size
+    // suffixes go: 695m → 695.
+    const num = /^(\d+)(?:m|bn|k)?$/.exec(NUMBER_WORDS[raw] ?? raw);
     if (num) {
-      if (Number(num[1]) >= 10) out.add(num[1]); // 3, 4 say as little as "three"
+      if (!DROP.has(num[1])) out.add(num[1]);
       continue;
     }
-    const w = SYNONYMS[stem(raw)] ?? stem(raw);
+    const w = stem(raw);
     if (w.length < 2 || DROP.has(w) || DROP.has(raw) || extraStop?.has(w) || extraStop?.has(raw)) {
       continue;
     }
@@ -99,31 +116,51 @@ export interface StoryKey {
   title: string;
   state_code: string | null;
   published_at: string;
+  category: string | null;
 }
 
 // A run compares each candidate against up to 1000 stored stories; tokenising
 // each title once keeps that well inside the edge function's CPU budget.
 const TOKEN_CACHE_MAX = 5000;
-const tokenCache = new Map<string, Set<string>>();
+const NO_EXTRA: ReadonlySet<string> = new Set();
+const tokenCaches = new WeakMap<ReadonlySet<string>, Map<string, Set<string>>>();
 
-function cachedTokens(title: string): Set<string> {
-  let tokens = tokenCache.get(title);
+function cachedTokens(title: string, extraStop: ReadonlySet<string>): Set<string> {
+  let cache = tokenCaches.get(extraStop);
+  if (!cache) tokenCaches.set(extraStop, cache = new Map());
+  let tokens = cache.get(title);
   if (!tokens) {
-    if (tokenCache.size >= TOKEN_CACHE_MAX) tokenCache.clear();
-    tokens = headlineTokens(title);
-    tokenCache.set(title, tokens);
+    if (cache.size >= TOKEN_CACHE_MAX) cache.clear();
+    tokens = headlineTokens(title, extraStop);
+    cache.set(title, tokens);
   }
   return tokens;
 }
 
-export function isSameStory(a: StoryKey, b: StoryKey): boolean {
+const isNumber = (t: string) => /^\d+$/.test(t);
+
+/** `extraStop`: gazetteer place words (state, LGA, alias), never evidence. */
+export function isSameStory(
+  a: StoryKey,
+  b: StoryKey,
+  extraStop: ReadonlySet<string> = NO_EXTRA,
+): boolean {
   if (!a.state_code || a.state_code !== b.state_code) return false;
+  if (!a.category || a.category !== b.category) return false;
   const gap = Math.abs(Date.parse(a.published_at) - Date.parse(b.published_at));
   if (!(gap <= SAME_STORY_WINDOW_MS)) return false;
-  const ta = cachedTokens(a.title);
-  const tb = cachedTokens(b.title);
+  if (FOLLOW_UP.test(a.title) || FOLLOW_UP.test(b.title)) return false;
+  const ta = cachedTokens(a.title, extraStop);
+  const tb = cachedTokens(b.title, extraStop);
   let shared = 0;
-  for (const t of ta) if (tb.has(t)) shared++;
+  let sharedNumbers = 0;
+  for (const t of ta) {
+    if (!tb.has(t)) continue;
+    shared++;
+    if (isNumber(t)) sharedNumbers++;
+  }
+  // Both give counts and none agree: different incidents.
+  if (!sharedNumbers && [...ta].some(isNumber) && [...tb].some(isNumber)) return false;
   if (shared < MIN_SHARED_TOKENS) return false;
   return shared / Math.min(ta.size, tb.size) >= MIN_OVERLAP;
 }

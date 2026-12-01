@@ -105,6 +105,27 @@ function compile(tables: GazetteerTables): Compiled {
   return out;
 }
 
+const stopWordCache = new WeakMap<GazetteerTables, ReadonlySet<string>>();
+
+/**
+ * Every word of every state name, LGA name and alias, for near-duplicate
+ * checks: a shared place says where, not what happened. Numbers are left out
+ * ("gra phase 2") because counts are evidence. Cached per tables object.
+ */
+export function placeStopWords(tables: GazetteerTables): ReadonlySet<string> {
+  const hit = stopWordCache.get(tables);
+  if (hit) return hit;
+  const out = new Set<string>();
+  const add = (raw: string) => {
+    for (const w of words(raw).split(" ")) if (w && !/\d/.test(w)) out.add(w);
+  };
+  for (const s of tables.states) add(s.name);
+  for (const l of tables.lgas) add(l.name);
+  for (const a of tables.aliases) add(a.alias_norm);
+  stopWordCache.set(tables, out);
+  return out;
+}
+
 /**
  * Finds gazetteer places in free text (whole words/phrases only). A state
  * matches by name or synonym. An LGA or alias matches only when its state is

@@ -22,7 +22,9 @@ const CASES: Array<[string, { category: string; severity: string } | null]> = [
   ["Terrorists attack military base", { category: "terrorism", severity: "warning" }],
   ["Bombshell: Senator defects to APC", null],
   ["Bomb blast kills 3 in Maiduguri", { category: "terrorism", severity: "warning" }],
-  // police_activity needs a security agency AND an incident word.
+  // police_activity: an unambiguous incident verb fires alone; an ambiguous one
+  // (recover, rescue, clash, shoot, parade, foil, kill) needs an agency word.
+  // Appointments, policy talk and statements carry neither, so stay null.
   ["PSC APPOINTS FAKOREDE OYO POLICE COMMISSIONER", null],
   ["South-West takes the lead, moves to convert Amotekun, LNSA to State Police", null],
   ["Police Imposes Lagos Travel on Abuja Podcaster for 'Questions' He's Happy to Answer at Home", null],
@@ -30,10 +32,19 @@ const CASES: Array<[string, { category: string; severity: string } | null]> = [
   ["Troops neutralise bandits in Zamfara", { category: "banditry", severity: "caution" }],
   ["Navy seizes tanker, arrests 11 in Akwa Ibom", { category: "police_activity", severity: "info" }],
   ["Amotekun operatives intercept stolen cattle in Oyo", { category: "police_activity", severity: "caution" }],
-  // An incident word alone is enough; the agency word is optional.
   ["Residents arrest thief in Ikeja market", { category: "police_activity", severity: "info" }],
   ["Three arrested with fake N287,000, €18,650, $30,200 in Lagos", { category: "police_activity", severity: "info" }],
   ["NDLEA intercepts cocaine at Lagos airport", { category: "police_activity", severity: "caution" }],
+  // Ambiguous verbs without an agency, "cardiac arrest" and sport stay null.
+  ["Naira recovers against dollar at parallel market", null],
+  ["Man dies of cardiac arrest at Lagos gym", null],
+  ["Senators clash over 2027 budget", null],
+  ["Actress shoots new film in Lagos", null],
+  ["Independence Day parade holds in Abuja", null],
+  ["FG moves to rescue ailing economy", null],
+  ["Students foil exam malpractice", null],
+  ["Eagles shoot down Ghana in friendly", null],
+  ["Tinubu's policies killing businesses, says NLC", null],
 ];
 
 Deno.test("classifies headlines as specified", () => {

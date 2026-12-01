@@ -1,4 +1,4 @@
-import type { GazetteerTables } from "../_shared/gazetteer.ts";
+import { type GazetteerTables, placeStopWords } from "../_shared/gazetteer.ts";
 import { parseFeed } from "../_shared/rss.ts";
 import { isSameStory, type StoryKey } from "../_shared/similar.ts";
 import {
@@ -51,7 +51,7 @@ export interface RunDeps {
   listRecentItems(
     stateCodes: string[],
     sinceIso: string,
-  ): Promise<{ headline: string; state_code: string; published_at: string }[]>;
+  ): Promise<{ headline: string; state_code: string; published_at: string; category: string }[]>;
   upsertItems(rows: NewsItemInsert[]): Promise<number>;
   markOutletSuccess(id: string): Promise<void>;
   markOutletFailure(id: string, err: string, failuresSoFar: number): Promise<void>;
@@ -81,13 +81,22 @@ async function buildAll(
  * through many times. Drop a row that reads as the same story as a stored one
  * or as an earlier row in this batch (rows arrive in precedence order).
  */
-async function dropNearDuplicates(rows: NewsItemInsert[], deps: RunDeps): Promise<NewsItemInsert[]> {
+async function dropNearDuplicates(
+  rows: NewsItemInsert[],
+  deps: RunDeps,
+  tables: GazetteerTables,
+): Promise<NewsItemInsert[]> {
   if (!rows.length) return rows;
-  const toKey = (r: { headline: string; state_code: string | null; published_at: string }): StoryKey => ({
+  const toKey = (
+    r: { headline: string; state_code: string | null; published_at: string; category: string },
+  ): StoryKey => ({
     title: r.headline,
     state_code: r.state_code,
     published_at: r.published_at,
+    category: r.category,
   });
+  // Shared place names say where, not what happened.
+  const places = placeStopWords(tables);
 
   let stored: StoryKey[] = [];
   const states = [...new Set(rows.map((r) => r.state_code).filter((s): s is string => !!s))];
@@ -105,7 +114,8 @@ async function dropNearDuplicates(rows: NewsItemInsert[], deps: RunDeps): Promis
   const keptKeys: StoryKey[] = [];
   for (const row of rows) {
     const key = toKey(row);
-    if (stored.some((s) => isSameStory(key, s)) || keptKeys.some((k) => isSameStory(key, k))) continue;
+    const same = (other: StoryKey) => isSameStory(key, other, places);
+    if (stored.some(same) || keptKeys.some(same)) continue;
     kept.push(row);
     keptKeys.push(key);
   }
@@ -202,7 +212,7 @@ export async function runAreaFetch(
     for (const row of d.rows) if (!byKey.has(row.dedup_key)) byKey.set(row.dedup_key, row);
   }
 
-  const rows = await dropNearDuplicates([...byKey.values()], deps);
+  const rows = await dropNearDuplicates([...byKey.values()], deps, tables);
   const inserted = rows.length ? await deps.upsertItems(rows) : 0;
   return { inserted, ran };
 }

@@ -66,10 +66,11 @@ Deno.serve(async (req) => {
     async listRecentItems(stateCodes, sinceIso) {
       const { data, error } = await db
         .from("news_items")
-        .select("headline, state_code, published_at")
+        .select("headline, state_code, published_at, category")
         .in("state_code", stateCodes)
         .gte("published_at", sinceIso)
         .is("unpublished_at", null)
+        .order("published_at", { ascending: false })
         .limit(1000);
       if (error) throw error;
       return data ?? [];
