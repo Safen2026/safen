@@ -10,7 +10,6 @@ import {
 } from '../lib/notifications';
 import {
   isOnline,
-  getEmergencyContactPhones,
   sendEmergencySms,
 } from '../lib/emergencySms';
 import { getUserDisplayName } from '../utils/userUtils';
@@ -74,7 +73,7 @@ export function useAlert() {
 
       const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
 
-      const { data } = await supabase
+      let { data, error: fetchErr } = await supabase
         .from('alerts')
         .select('id, type, broadcast_scope')
         .eq('user_id', user.id)
@@ -83,6 +82,20 @@ export function useAlert() {
         .order('created_at', { ascending: false })
         .limit(1)
         .maybeSingle();
+
+      // Fallback if remote schema lacks broadcast_scope during partial rollout
+      if (fetchErr && isMissingColumnError(fetchErr, 'broadcast_scope')) {
+        const legacyRes = await supabase
+          .from('alerts')
+          .select('id, type')
+          .eq('user_id', user.id)
+          .eq('status', 'active')
+          .gte('created_at', twentyFourHoursAgo)
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        data = legacyRes.data ? { ...legacyRes.data, broadcast_scope: null } : null;
+      }
 
       if (isMounted && data) {
         const storedScope = (await AsyncStorage.getItem(`@safen_active_alert_scope_${data.id}`)) as BroadcastScope | null;
@@ -189,7 +202,11 @@ export function useAlert() {
 
     const { data: { session } } = await supabase.auth.getSession();
     const user = session?.user;
-    if (!user) { setLoading(false); return false; }
+    if (!user) {
+      setLoading(false);
+      setLoadingMessage(null);
+      return false;
+    }
 
     // 1. FAST LOCATION + CONNECTIVITY CHECK (Run in parallel for speed)
     const [coords, online] = await Promise.all([
@@ -252,51 +269,47 @@ export function useAlert() {
     }
 
     // ── ONLINE PATH ──────────────────────────────────────────────────────
-    setLoadingMessage('Connecting to emergency network...');
-
-    // Now it's safe to run Supabase queries because we know we are online
-    await Promise.all([
-      supabase.from('profiles').select('full_name').eq('id', user.id).maybeSingle(),
-      getEmergencyContactPhones(user.id),
-    ]);
-
     setLoadingMessage('Activating SOS protocol...');
 
-    const basePayload = {
+    const corePayload: AlertInsertPayload = {
       user_id: user.id,
       type,
       status: 'active',
-      broadcast_scope: effectiveScope,
       latitude: coords?.latitude ?? null,
       longitude: coords?.longitude ?? null,
     };
+    const trimmedDesc = description?.trim();
 
-    let data: { id: string } | null = null;
-    let error: PostgrestError | null = null;
+    let res = await insertAlertRow({
+      ...corePayload,
+      broadcast_scope: effectiveScope,
+      ...(trimmedDesc ? { description: trimmedDesc } : {}),
+    });
 
-    // Try inserting with description first; fall back without it
-    if (description?.trim()) {
-      const res = await supabase
-        .from('alerts')
-        .insert({ ...basePayload, description: description.trim() })
-        .select('id')
-        .single();
-      data = res.data;
-      error = res.error;
-    }
-
-    if (!data) {
-      if (description?.trim() && error) {
-        console.warn('[useAlert] Description insert failed, retrying without description:', error.message);
+    // Retry without description if an optional description insert fails
+    if (!res.data && trimmedDesc) {
+      if (res.error) {
+        console.warn('[useAlert] Description insert failed, retrying without description:', res.error.message);
       }
-      const res = await supabase
-        .from('alerts')
-        .insert(basePayload)
-        .select('id')
-        .single();
-      data = res.data;
-      error = res.error;
+      res = await insertAlertRow({
+        ...corePayload,
+        broadcast_scope: effectiveScope,
+      });
     }
+
+    // Emergency resilience: never block SOS if broadcast_scope column is missing
+    if (!res.data && res.error && isMissingColumnError(res.error, 'broadcast_scope')) {
+      console.warn('[useAlert] broadcast_scope column missing in DB, retrying core SOS insert:', res.error.message);
+      res = await insertAlertRow({
+        ...corePayload,
+        ...(trimmedDesc ? { description: trimmedDesc } : {}),
+      });
+      if (!res.data && trimmedDesc) {
+        res = await insertAlertRow(corePayload);
+      }
+    }
+
+    const { data, error } = res;
 
     setLoading(false);
     setLoadingMessage(null);
@@ -487,4 +500,32 @@ export function useAlert() {
     triggerAlert,
     cancelAlert,
   ]);
+}
+
+type AlertInsertPayload = {
+  user_id: string;
+  type: AlertType;
+  status: string;
+  latitude: number | null;
+  longitude: number | null;
+  broadcast_scope?: BroadcastScope;
+  description?: string;
+};
+
+async function insertAlertRow(payload: AlertInsertPayload): Promise<{ data: { id: string } | null; error: PostgrestError | null }> {
+  const { data, error } = await supabase
+    .from('alerts')
+    .insert(payload)
+    .select('id')
+    .single();
+  return { data, error };
+}
+
+function isMissingColumnError(err: PostgrestError, column: string): boolean {
+  const msg = (err.message ?? '').toLowerCase();
+  return (
+    err.code === '42703' ||
+    err.code === 'PGRST204' ||
+    (msg.includes(column.toLowerCase()) && (msg.includes('does not exist') || msg.includes('schema cache')))
+  );
 }
