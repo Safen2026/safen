@@ -6,7 +6,8 @@
 // merging two different incidents hides a real one, which is worse than
 // showing a duplicate.
 
-// Two stories merge only when ALL hold: same state, same category, not two
+// Two stories merge only when ALL hold: same state, same category (or a
+// shared non-year count of 100+ with 2 more shared tokens), not two
 // different LGAs, published within 24 h, no follow-up word (another, fresh,
 // ...), numbers that agree when both carry numbers, at least 3 shared
 // distinctive tokens, and an overlap coefficient of at least 0.5. Places and
@@ -23,6 +24,10 @@ export const SAME_STORY_WINDOW_MS = 24 * 60 * 60 * 1000;
 export const MIN_SHARED_TOKENS = 3;
 /** Numbers below this veto a merge when they disagree but never count as shared evidence. */
 export const MIN_EVIDENCE_NUMBER = 10;
+/** Different categories may merge only on a shared count at least this big (years excluded)... */
+export const CROSS_CATEGORY_MIN_NUMBER = 100;
+/** ...plus at least this many other shared tokens. */
+export const CROSS_CATEGORY_MIN_OTHER_TOKENS = 2;
 /** Minimum overlap coefficient |A∩B| / min(|A|,|B|). */
 export const MIN_OVERLAP = 0.5;
 
@@ -144,6 +149,12 @@ function cachedTokens(title: string, extraStop: ReadonlySet<string>): Set<string
 
 const isNumber = (t: string) => /^\d+$/.test(t);
 const isEvidence = (t: string) => !isNumber(t) || Number(t) >= MIN_EVIDENCE_NUMBER;
+/** A count specific enough to tie stories across categories: 100+, and not a year. */
+const isAnchorNumber = (t: string) => {
+  if (!isNumber(t)) return false;
+  const n = Number(t);
+  return n >= CROSS_CATEGORY_MIN_NUMBER && !(n >= 1900 && n <= 2100);
+};
 
 /** `extraStop`: gazetteer place words (state, LGA, alias), never evidence. */
 export function isSameStory(
@@ -152,7 +163,7 @@ export function isSameStory(
   extraStop: ReadonlySet<string> = NO_EXTRA,
 ): boolean {
   if (!a.state_code || a.state_code !== b.state_code) return false;
-  if (!a.category || a.category !== b.category) return false;
+  if (!a.category || !b.category) return false;
   if (a.lga_code && b.lga_code && a.lga_code !== b.lga_code) return false;
   const gap = Math.abs(Date.parse(a.published_at) - Date.parse(b.published_at));
   if (!(gap <= SAME_STORY_WINDOW_MS)) return false;
@@ -166,7 +177,15 @@ export function isSameStory(
   // Evidence excludes small numbers, on both the shared count and the sizes.
   const ea = [...ta].filter(isEvidence);
   const eb = [...tb].filter(isEvidence);
-  const shared = ea.filter((t) => tb.has(t)).length;
+  const sharedTokens = ea.filter((t) => tb.has(t));
+  const shared = sharedTokens.length;
   if (shared < MIN_SHARED_TOKENS) return false;
+  // Outlets file one incident under different categories ("scam" vs
+  // "syndicate"). Cross that line only on a shared count of 100+ that is not
+  // a year, backed by at least 2 other shared tokens.
+  if (a.category !== b.category) {
+    const anchors = sharedTokens.filter(isAnchorNumber);
+    if (!anchors.length || shared - anchors.length < CROSS_CATEGORY_MIN_OTHER_TOKENS) return false;
+  }
   return shared / Math.min(ea.length, eb.length) >= MIN_OVERLAP;
 }

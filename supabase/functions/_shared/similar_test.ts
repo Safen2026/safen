@@ -337,11 +337,58 @@ Deno.test("isSameStory: near-miss pairs stay separate", () => {
   }
 });
 
-Deno.test("isSameStory: a different category is never the same story", () => {
-  const a = "Lagos police rescue 165 job seekers from fake recruitment syndicate, arrest three";
+Deno.test("isSameStory: a different category without a 100+ count is not the same story", () => {
+  const a = "Lagos police rescue 12 job seekers from fake recruitment syndicate, arrest three";
   assertEquals(isSameStory(story(a), story(a, T2)), true);
   assertEquals(isSameStory(story(a), story(a, T2, "fraud_scam")), false);
   assertEquals(isSameStory(story(a, T, null), story(a, T2, null)), false);
+});
+
+Deno.test("isSameStory: a shared count of 100+ plus 2 more tokens crosses categories", () => {
+  // Outlets file one incident under different categories.
+  assertEquals(
+    isSameStory(
+      story("POLICE RESCUE 165 JOB SEEKERS, ARREST THREE OVER FAKE RECRUITMENT SCAM IN LAGOS", T, "fraud_scam"),
+      story("Lagos Police Rescue 165 Job Seekers From Fake Recruitment Syndicate, Arrest Three Suspects", T2),
+    ),
+    true,
+  );
+  assertEquals(
+    isSameStory(
+      story("Police seize fake Naira, $30,200, €18,650 in Lagos"),
+      story("Lagos Police Arrest Three Suspects With Fake 30,200 US Dollars, Counterfeit Euros", T2, "fraud_scam"),
+    ),
+    true,
+  );
+  // Every other guard still applies on the cross-category path.
+  const a = story("Police rescue 165 job seekers from fake recruitment syndicate", T, "fraud_scam");
+  const b = story("Police rescue 165 job seekers from fake recruitment syndicate", T2, "kidnapping");
+  assertEquals(isSameStory(a, b), true);
+  assertEquals(isSameStory(a, { ...b, state_code: "OG" }), false);
+  assertEquals(isSameStory(a, at(b, "2026-12-01T12:00:00Z")), false);
+  assertEquals(isSameStory({ ...a, lga_code: "LA-ikeja" }, { ...b, lga_code: "LA-eti-osa" }), false);
+  assertEquals(isSameStory(a, { ...b, title: `${b.title}, another raid feared` }), false);
+  assertEquals(isSameStory(a, { ...b, category: null }), false);
+});
+
+Deno.test("isSameStory: cross-category needs more than a shared big number", () => {
+  // Shares only 150 once place words are gone.
+  assertEquals(
+    isSameStory(
+      story("Police arrest 150 suspects in Lagos raid"),
+      story("Fire destroys 150 shops in Lagos market", T2, "fire"),
+      SMALL_STOP,
+    ),
+    false,
+  );
+  // A year is not a count: 2026 plus three shared words, different categories.
+  assertEquals(
+    isSameStory(
+      story("Fire guts Balogun traders plaza, 2026 stock lost", T, "fire"),
+      story("Balogun plaza traders protest 2026 levy", T2, "unrest_protest"),
+    ),
+    false,
+  );
 });
 
 Deno.test("isSameStory: follow-up words veto a merge", () => {
