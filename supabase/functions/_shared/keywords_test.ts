@@ -22,6 +22,15 @@ const CASES: Array<[string, { category: string; severity: string } | null]> = [
   ["Terrorists attack military base", { category: "terrorism", severity: "warning" }],
   ["Bombshell: Senator defects to APC", null],
   ["Bomb blast kills 3 in Maiduguri", { category: "terrorism", severity: "warning" }],
+  // police_activity needs a security agency AND an incident word.
+  ["PSC APPOINTS FAKOREDE OYO POLICE COMMISSIONER", null],
+  ["South-West takes the lead, moves to convert Amotekun, LNSA to State Police", null],
+  ["Police Imposes Lagos Travel on Abuja Podcaster for 'Questions' He's Happy to Answer at Home", null],
+  ["Kano Police recover AK-47, 150 bundles of fake dollars", { category: "police_activity", severity: "caution" }],
+  ["Troops neutralise bandits in Zamfara", { category: "banditry", severity: "caution" }],
+  ["Navy seizes tanker, arrests 11 in Akwa Ibom", { category: "police_activity", severity: "info" }],
+  ["Amotekun operatives intercept stolen cattle in Oyo", { category: "police_activity", severity: "caution" }],
+  ["Residents arrest thief in Ikeja market", null],
 ];
 
 Deno.test("classifies headlines as specified", () => {

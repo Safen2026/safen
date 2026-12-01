@@ -25,8 +25,15 @@ const EXCLUSIONS = word(
   "super eagles|falcons|afcon|premier league|npfl|nollywood|bbnaija|big brother|striker|goalkeeper|fixture|box office|album",
 );
 
-// Order matters: first match wins.
-const RULES: Array<{ category: Category; pattern: RegExp }> = [
+// police_activity fires only when a security agency AND an incident word appear,
+// so appointments, policy talk and statements are not safety stories.
+const SECURITY_AGENCY = word("police|dss|nscdc|army|troops|soldiers|navy|amotekun|operatives");
+const POLICE_INCIDENT = word(
+  "arrest\\w*|raid\\w*|rescu\\w*|bust\\w*|nab\\w*|seiz\\w*|recover\\w*|manhunt|shoot\\w*|shot|kill\\w*|clash\\w*|intercept\\w*|parade\\w*|dislodg\\w*|neutrali[sz]\\w*|repel\\w*|foil\\w*",
+);
+
+// Order matters: first match wins. `and`, when set, must match too.
+const RULES: Array<{ category: Category; pattern: RegExp; and?: RegExp }> = [
   { category: "terrorism", pattern: word("boko haram|iswap|insurgents?|terroris\\w*|bomb(?:s|ed|ing|ings|er|ers)?|jihadist\\w*|ied") },
   { category: "kidnapping", pattern: word("kidnap\\w*|abduct\\w*|ransom") },
   { category: "banditry", pattern: word("bandit\\w*") },
@@ -43,7 +50,7 @@ const RULES: Array<{ category: Category; pattern: RegExp }> = [
   { category: "flood", pattern: word("flood\\w*|submerged|submerges") },
   { category: "road_incident", pattern: word("accident\\w*|crash\\w*|collision\\w*|collid\\w*|road closure|gridlock|frsc") },
   { category: "fraud_scam", pattern: word("fraud\\w*|scam\\w*|yahoo boys|efcc") },
-  { category: "police_activity", pattern: word("police|arrest\\w*|raid\\w*|dss|nscdc|army|troops") },
+  { category: "police_activity", pattern: SECURITY_AGENCY, and: POLICE_INCIDENT },
 ];
 
 const INFO = word("arrest\\w*|paraded|arraign\\w*|court|sentenced|remanded|convicted|rescued");
@@ -55,7 +62,7 @@ export function classifyByKeywords(
   text: string,
 ): { category: Category; severity: Severity } | null {
   if (EXCLUSIONS.test(text)) return null;
-  const rule = RULES.find((r) => r.pattern.test(text));
+  const rule = RULES.find((r) => r.pattern.test(text) && (!r.and || r.and.test(text)));
   if (!rule) return null;
   const severity: Severity = WARNING.test(text) ? "warning" : INFO.test(text) ? "info" : "caution";
   return { category: rule.category, severity };
