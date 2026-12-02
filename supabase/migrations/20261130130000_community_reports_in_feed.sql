@@ -31,6 +31,50 @@ returns text language sql immutable as $$
   end;
 $$;
 
+-- Ensure public.feed_row carries the 15th column (score) on older remote schemas
+-- and keep get_area_news_items aligned with all 15 columns.
+do $$
+begin
+  if not exists (
+    select 1 from pg_attribute
+    where attrelid = 'public.feed_row'::regtype
+      and attname = 'score'
+      and not attisdropped
+  ) then
+    alter type public.feed_row add attribute score double precision;
+  end if;
+end $$;
+
+create or replace function public.get_area_news_items(
+  p_state_code text, p_lga_code text, p_limit integer, p_before timestamptz
+) returns setof public.feed_row
+language sql stable security invoker as $$
+  select
+    'news'::text,
+    n.id,
+    n.headline,
+    n.summary,
+    n.advice,
+    n.category,
+    n.severity,
+    n.published_at,
+    n.state_code,
+    n.lga_code,
+    n.lat,
+    n.lng,
+    n.source_name,
+    n.source_url,
+    public.feed_severity_weight(n.severity)
+      * public.feed_recency_decay(n.published_at)
+      * public.feed_proximity_weight(n.state_code, n.lga_code, p_state_code, p_lga_code)
+  from public.news_items n
+  where n.unpublished_at is null
+    and (p_before is null or n.published_at < p_before)
+    and (n.is_national or p_state_code is null or n.state_code = p_state_code)
+  order by n.published_at desc
+  limit greatest(p_limit, 0);
+$$;
+
 -- Reporter counts are computed per cluster from reports.cluster_id.
 create index if not exists reports_cluster_id_idx on public.reports (cluster_id);
 
