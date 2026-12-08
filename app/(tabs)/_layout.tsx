@@ -22,9 +22,10 @@ export default function TabLayout() {
           backgroundColor: colors.background,
         },
         tabBarLabelStyle: {
-          fontSize: 12,
+          fontSize: 11,
           fontWeight: '500',
         },
+        tabBarAllowFontScaling: false,
       }}>
 
       <Tabs.Screen
@@ -63,6 +64,16 @@ export default function TabLayout() {
           title: 'Network',
           tabBarIcon: ({ color, size }) => (
             <Ionicons name="people-outline" size={size} color={color} />
+          ),
+        }}
+      />
+
+      <Tabs.Screen
+        name="helplines"
+        options={{
+          title: 'Helplines',
+          tabBarIcon: ({ color, size }) => (
+            <Ionicons name="call-outline" size={size} color={color} />
           ),
         }}
       />

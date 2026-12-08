@@ -83,6 +83,7 @@ describe('daily safety updates ranking & notification formatting', () => {
     const payload = formatDailyNewsNotification(item, readyUser);
     expect(payload.channelId).toBe(SAFETY_UPDATES_CHANNEL_ID);
     expect(payload.priority).toBe('normal');
+    expect(payload.ttl).toBe(12 * 60 * 60);
     expect(payload.title).toBe('Morning Update · Near You');
     expect((payload.body as string).length).toBeLessThanOrEqual(140);
     expect((payload.body as string).endsWith('...')).toBe(true);

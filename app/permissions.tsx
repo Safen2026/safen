@@ -23,6 +23,7 @@ import { useTheme } from '../src/context/ThemeContext';
 import { useHaptics } from '../src/context/HapticsContext';
 import { Shadows, ThemeColors } from '../src/constants/Theme';
 import { PermissionCard, PermissionItemConfig } from '../src/components/permissions/PermissionCard';
+import { syncPushTokenForCurrentUser } from '../src/hooks/usePushNotifications';
 
 export const PERMISSIONS_STORAGE_KEY = '@safen_permissions_completed';
 
@@ -131,6 +132,9 @@ export default function PermissionsScreen() {
       } else if (key === 'notifications') {
         const res = await Notifications.requestPermissionsAsync();
         granted = res.granted;
+        if (granted) {
+          void syncPushTokenForCurrentUser();
+        }
       }
 
       if (granted) {
@@ -210,6 +214,9 @@ export default function PermissionsScreen() {
         try {
           const res = await Notifications.requestPermissionsAsync();
           setPermissions(prev => ({ ...prev, notifications: res.granted }));
+          if (res.granted) {
+            void syncPushTokenForCurrentUser();
+          }
         } catch (e) {
           console.warn('Failed to request notifications:', e);
         }

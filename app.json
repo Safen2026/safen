@@ -65,7 +65,7 @@
       ],
       ["expo-image-picker", { "photosPermission": "Allow SAFEN to access your photos so you can attach evidence to reports.", "cameraPermission": "Allow SAFEN to access your camera to capture evidence for emergency reports." }],
       ["expo-av", { "microphonePermission": "Allow SAFEN to access your microphone to record audio evidence for reports." }],
-      ["expo-notifications", { "icon": "./assets/android-icon-monochrome.png", "color": "#00875A" }],
+      ["expo-notifications", { "icon": "./assets/notification-icon.png", "color": "#00875A" }],
       "@react-native-community/datetimepicker",
       ["@react-native-firebase/app", { "ios": { "useFrameworks": "dynamic" } }],
       "@react-native-firebase/auth"

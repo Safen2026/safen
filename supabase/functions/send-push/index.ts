@@ -1,4 +1,4 @@
-﻿// supabase/functions/send-push/index.ts
+// supabase/functions/send-push/index.ts
 //
 // Triggered by a Database Webhook on INSERT into public.notifications.
 //
@@ -143,8 +143,14 @@ Deno.serve(async (req) => {
 
   const tickets = await sendInBatches([message]);
 
-  // 6. Purge dead tokens from the DB
+  // 6. Purge dead tokens & log delivery errors clearly for diagnostics
   await purgeDeadTokens(db, [notification.recipient_id], tickets);
+
+  for (const t of tickets) {
+    if (t.status === "error") {
+      console.error(`[send-push] Expo ticket error for notification=${notificationId}:`, JSON.stringify(t));
+    }
+  }
 
   const sent = tickets.filter((t) => t.status === "ok").length;
   console.log(`[send-push] notification=${notificationId} recipient=${notification.recipient_id} sent=${sent}`);

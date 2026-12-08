@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import * as Device from 'expo-device';
 import Constants from 'expo-constants';
 import { router } from 'expo-router';
@@ -37,11 +37,23 @@ function handleNotificationRoute(data: Record<string, unknown> | undefined) {
 }
 
 // Registers this device for push, creates separate emergency vs. updates
-// Android channels, handles cold-start + warm notification taps, and saves the Expo push token.
+// Android channels, re-syncs when permissions are granted, and routes notification taps.
 export function usePushNotifications(userId: string | null | undefined) {
   useEffect(() => {
     if (!userId) return;
     registerForPushNotifications(userId);
+
+    // Re-check when returning from OS Settings or permission screens so
+    // granting notification permission later immediately saves expo_push_token.
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        registerForPushNotifications(userId);
+      }
+    });
+
+    return () => {
+      sub.remove();
+    };
   }, [userId]);
 
   useEffect(() => {
@@ -71,7 +83,23 @@ export function usePushNotifications(userId: string | null | undefined) {
   }, []);
 }
 
-async function registerForPushNotifications(userId: string) {
+/**
+ * Registers the current logged-in user's Expo push token immediately.
+ * Safe to call right after granting notification permission during onboarding.
+ */
+export async function syncPushTokenForCurrentUser(): Promise<void> {
+  try {
+    const { data: { session } } = await supabase.auth.getSession();
+    const userId = session?.user?.id;
+    if (userId) {
+      await registerForPushNotifications(userId);
+    }
+  } catch (err) {
+    console.warn('syncPushTokenForCurrentUser error:', err);
+  }
+}
+
+export async function registerForPushNotifications(userId: string) {
   if (isExpoGo || !Notifications) return;
 
   try {
@@ -113,13 +141,23 @@ async function registerForPushNotifications(userId: string) {
 
     const { data: token } = await Notifications.getExpoPushTokenAsync({ projectId });
 
-    const { error } = await supabase
+    let { error } = await supabase
       .from('profiles')
       .update({
         expo_push_token: token,
         updates_channel_ready: updatesChannelReady,
       })
       .eq('id', userId);
+
+    // Resilience: if DB migration adding updates_channel_ready hasn't been pushed yet,
+    // still save expo_push_token so SOS push notifications never fail.
+    if (error && error.message?.includes('updates_channel_ready')) {
+      const retry = await supabase
+        .from('profiles')
+        .update({ expo_push_token: token })
+        .eq('id', userId);
+      error = retry.error;
+    }
 
     if (error) console.warn('Failed to save push token:', error.message);
   } catch (err) {

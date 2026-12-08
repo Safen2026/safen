@@ -124,6 +124,9 @@ export function formatDailyNewsNotification(
     title,
     body: truncateHeadline(item.headline),
     priority: 'normal',
+    // Keep queued in FCM/APNs for 12 hours if the user's phone is off at 7:00 AM,
+    // while expiring before next morning's briefing so stale alerts don't pile up.
+    ttl: 12 * 60 * 60,
     // Fall back to 'default' for older app installs that haven't created 'safety_updates' yet,
     // preventing Android 8+ from silently dropping notifications for unknown channel IDs.
     channelId: user.updates_channel_ready ? SAFETY_UPDATES_CHANNEL_ID : DEFAULT_CHANNEL_ID,
