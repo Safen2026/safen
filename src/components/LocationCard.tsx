@@ -9,7 +9,7 @@ import * as Location from 'expo-location';
 import { useTheme } from '../context/ThemeContext';
 import type { ThemeColors } from '../constants/Theme';
 
-import { formatAddress, getDistanceMeters, openCoordinateInMaps } from '../utils/location';
+import { formatCoordinateLabel, getDistanceMeters, openCoordinateInMaps, resolveAddressFromGeocode } from '../utils/location';
 import { syncPresenceLocation } from '../utils/areaResolver';
 
 type LocationState = {
@@ -76,7 +76,7 @@ export const LocationCard = React.memo(() => {
   // Prevent geocode calls running after unmount
   const isMounted = useRef(true);
   // Remember last geocoded position to prevent reverse geocoding spam when standing still
-  const lastGeocodedCoords = useRef<{ lat: number; lng: number } | null>(null);
+  const lastGeocodedCoords = useRef<{ lat: number; lng: number; accuracy: number | null } | null>(null);
   const isGeocoding = useRef(false);
   // Kept in sync with loc.address so the watcher callback can read it
   // without needing loc.address as an effect dependency (which would
@@ -86,13 +86,39 @@ export const LocationCard = React.memo(() => {
   const geocodePosition = useCallback(async (lat: number, lng: number): Promise<string> => {
     try {
       const places = await Location.reverseGeocodeAsync({ latitude: lat, longitude: lng });
-      if (places && places.length > 0) {
-        return formatAddress(places[0]);
-      }
+      return resolveAddressFromGeocode(places, { latitude: lat, longitude: lng });
     } catch (e) {
       console.warn('[LocationCard] reverseGeocodeAsync failed:', e);
     }
-    return 'Current Location';
+    return formatCoordinateLabel({ latitude: lat, longitude: lng });
+  }, []);
+
+  const applyResolvedPosition = useCallback(async (pos: Location.LocationObject, showSpinner = false) => {
+    const { latitude, longitude, accuracy } = pos.coords;
+    void syncPresenceLocation(latitude, longitude);
+    const address = await geocodePosition(latitude, longitude);
+    if (!isMounted.current) return;
+
+    lastGeocodedCoords.current = { lat: latitude, lng: longitude, accuracy };
+    currentAddressRef.current = address;
+    setLoc({
+      address,
+      accuracy,
+      latitude,
+      longitude,
+    });
+    if (showSpinner) {
+      setLoading(false);
+    }
+  }, [geocodePosition]);
+
+  const fetchHighAccuracyPosition = useCallback(async (): Promise<Location.LocationObject | null> => {
+    const highPromise = Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High }).catch(() => null);
+    const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), 8000));
+    const highPos = await Promise.race([highPromise, timeoutPromise]);
+    if (highPos) return highPos;
+
+    return Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }).catch(() => null);
   }, []);
 
   const fetchLocation = useCallback(async (forceFresh = false) => {
@@ -107,35 +133,27 @@ export const LocationCard = React.memo(() => {
         return;
       }
 
-      // If forceFresh is true, bypass cached position.
-      // Otherwise, only use cache if it was taken within the last 20 seconds.
-      let pos: Location.LocationObject | null = null;
+      // Show a recent cached fix immediately for snappy UI, but always upgrade
+      // with a High accuracy fix if cached accuracy is coarser than 20m or forced.
+      let cachedPos: Location.LocationObject | null = null;
       if (!forceFresh) {
-        pos = await Location.getLastKnownPositionAsync({ maxAge: 20000 }).catch(() => null);
+        cachedPos = await Location.getLastKnownPositionAsync({ maxAge: 20000 }).catch(() => null);
       }
 
-      if (!pos) {
-        pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
+      if (cachedPos && isMounted.current) {
+        await applyResolvedPosition(cachedPos, true);
+        if (cachedPos.coords.accuracy != null && cachedPos.coords.accuracy <= 20) {
+          return;
+        }
       }
 
-      if (!pos || !isMounted.current) {
+      const freshPos = await fetchHighAccuracyPosition();
+      if (!freshPos || !isMounted.current) {
         setLoading(false);
         return;
       }
 
-      const { latitude, longitude, accuracy } = pos.coords;
-      void syncPresenceLocation(latitude, longitude);
-      const address = await geocodePosition(latitude, longitude);
-      if (!isMounted.current) return;
-
-      lastGeocodedCoords.current = { lat: latitude, lng: longitude };
-      currentAddressRef.current = address;
-      setLoc({
-        address,
-        accuracy,
-        latitude,
-        longitude,
-      });
+      await applyResolvedPosition(freshPos, true);
     } catch (err) {
       console.warn('[LocationCard] fetchLocation error:', err);
       if (isMounted.current) {
@@ -146,7 +164,7 @@ export const LocationCard = React.memo(() => {
         setLoading(false);
       }
     }
-  }, [geocodePosition]);
+  }, [applyResolvedPosition, fetchHighAccuracyPosition]);
 
   // 1. Initial fetch & AppState resume listener
   useEffect(() => {
@@ -193,11 +211,17 @@ export const LocationCard = React.memo(() => {
 
             // Read the current address from ref — no need to close over loc.address
             let newAddress = currentAddressRef.current;
-            if (movedDist >= 40 && !isGeocoding.current) {
+            const accuracyImproved =
+              (last?.accuracy == null || last.accuracy > 25) &&
+              accuracy != null &&
+              accuracy <= 18 &&
+              movedDist >= 8;
+
+            if ((movedDist >= 25 || accuracyImproved) && !isGeocoding.current) {
               isGeocoding.current = true;
               newAddress = await geocodePosition(latitude, longitude);
               currentAddressRef.current = newAddress;
-              lastGeocodedCoords.current = { lat: latitude, lng: longitude };
+              lastGeocodedCoords.current = { lat: latitude, lng: longitude, accuracy };
               isGeocoding.current = false;
             }
 

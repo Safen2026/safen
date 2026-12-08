@@ -2,7 +2,7 @@ import { useState, useCallback, useRef } from 'react';
 import * as Location from 'expo-location';
 import { Region } from 'react-native-maps';
 import MapView from 'react-native-maps';
-import { formatAddress } from '../utils/location';
+import { formatCoordinateLabel, resolveAddressFromGeocode } from '../utils/location';
 
 export function useReportLocation() {
   const [location, setLocation] = useState<Location.LocationObject | null>(null);
@@ -20,7 +20,11 @@ export function useReportLocation() {
         return;
       }
       
-      let loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+      const highPromise = Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High }).catch(() => null);
+      const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), 7000));
+      let loc =
+        (await Promise.race([highPromise, timeoutPromise])) ??
+        (await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }));
       setLocation(loc);
       
       mapRef.current?.animateToRegion({
@@ -32,13 +36,9 @@ export function useReportLocation() {
 
       try {
         let geocode = await Location.reverseGeocodeAsync(loc.coords);
-        if (geocode && geocode.length > 0) {
-          setAddress(formatAddress(geocode[0]));
-        } else {
-          setAddress('Unnamed Location');
-        }
+        setAddress(resolveAddressFromGeocode(geocode, loc.coords));
       } catch {
-        setAddress('Unnamed Location');
+        setAddress(formatCoordinateLabel(loc.coords));
       }
     } catch {
       setAddress('Failed to find location');
@@ -68,17 +68,32 @@ export function useReportLocation() {
       });
       
       setAddress('Fetching location...');
-      let geocode = await Location.reverseGeocodeAsync({
-        latitude: region.latitude,
-        longitude: region.longitude
-      });
-      if (geocode && geocode.length > 0) {
-        setAddress(formatAddress(geocode[0]));
-      } else {
-        setAddress('Unnamed Location');
+      try {
+        let geocode = await Location.reverseGeocodeAsync({
+          latitude: region.latitude,
+          longitude: region.longitude
+        });
+        setAddress(
+          resolveAddressFromGeocode(geocode, {
+            latitude: region.latitude,
+            longitude: region.longitude,
+          }),
+        );
+      } catch {
+        setAddress(
+          formatCoordinateLabel({
+            latitude: region.latitude,
+            longitude: region.longitude,
+          }),
+        );
       }
     } catch {
-      setAddress('Unnamed Location');
+      setAddress(
+        formatCoordinateLabel({
+          latitude: region.latitude,
+          longitude: region.longitude,
+        }),
+      );
     }
   }, []);
 

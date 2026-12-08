@@ -40,6 +40,7 @@ export default function SettingsScreen() {
   const [deleting, setDeleting] = useState(false);
 
   const [pushEnabled, setPushEnabled] = useState(true);
+  const [newsPushEnabled, setNewsPushEnabled] = useState(true);
   const [pushModalVisible, setPushModalVisible] = useState(false);
   const { hapticsEnabled, toggleHaptics, triggerHaptic } = useHaptics();
   const fullName = session?.user?.user_metadata?.full_name || session?.user?.user_metadata?.first_name || 'User';
@@ -51,27 +52,36 @@ export default function SettingsScreen() {
       
       const { data, error } = await supabase
         .from('profiles')
-        .select('push_enabled')
+        .select('push_enabled, news_push_enabled')
         .eq('id', session.user.id)
         .single();
         
-      if (!error && data && data.push_enabled !== null) {
-        setPushEnabled(data.push_enabled);
+      if (!error && data) {
+        if (data.push_enabled !== null && data.push_enabled !== undefined) {
+          setPushEnabled(data.push_enabled);
+        }
+        if (data.news_push_enabled !== null && data.news_push_enabled !== undefined) {
+          setNewsPushEnabled(data.news_push_enabled);
+        }
       }
     }
     fetchPreferences();
   }, [session?.user?.id]);
 
-  const updatePushInSupabase = React.useCallback(async (val: boolean) => {
+  const updatePushPreference = React.useCallback(async (
+    field: 'push_enabled' | 'news_push_enabled',
+    val: boolean,
+    revert: (prev: boolean) => void,
+  ) => {
     if (!session?.user?.id) return;
     const { error } = await supabase
       .from('profiles')
-      .update({ push_enabled: val })
+      .update({ [field]: val })
       .eq('id', session.user.id);
 
     if (error) {
-      console.warn('Failed to update push preference:', error);
-      setPushEnabled(!val); // Revert on failure
+      console.warn(`Failed to update ${field}:`, error);
+      revert(!val);
       customAlert('Error', 'Failed to save your preference. Please try again.');
     }
   }, [session?.user?.id]);
@@ -82,16 +92,22 @@ export default function SettingsScreen() {
       setPushModalVisible(true);
     } else {
       setPushEnabled(true);
-      await updatePushInSupabase(true);
+      await updatePushPreference('push_enabled', true, setPushEnabled);
     }
-  }, [triggerHaptic, updatePushInSupabase]);
+  }, [triggerHaptic, updatePushPreference]);
 
   const confirmDisablePush = React.useCallback(async () => {
     setPushModalVisible(false);
     triggerHaptic();
     setPushEnabled(false);
-    await updatePushInSupabase(false);
-  }, [triggerHaptic, updatePushInSupabase]);
+    await updatePushPreference('push_enabled', false, setPushEnabled);
+  }, [triggerHaptic, updatePushPreference]);
+
+  const handleToggleNewsPush = React.useCallback(async (val: boolean) => {
+    triggerHaptic();
+    setNewsPushEnabled(val);
+    await updatePushPreference('news_push_enabled', val, setNewsPushEnabled);
+  }, [triggerHaptic, updatePushPreference]);
 
   const handleSignOut = React.useCallback(() => {
     triggerHaptic();
@@ -304,6 +320,22 @@ export default function SettingsScreen() {
                   value={pushEnabled} 
                   onValueChange={handleTogglePush} 
                   trackColor={{ true: '#00875A' }} 
+                />
+              }
+            />
+            <View style={styles.divider} />
+            <SettingsRow
+              icon="newspaper-outline"
+              title="Daily Safety Updates"
+              subtitle="One local briefing at 7:00 AM daily"
+              colors={colors}
+              rightContent={
+                <Switch
+                  value={pushEnabled && newsPushEnabled}
+                  disabled={!pushEnabled}
+                  onValueChange={handleToggleNewsPush}
+                  trackColor={{ true: '#00875A' }}
+                  accessibilityLabel="Toggle daily safety update notifications"
                 />
               }
             />

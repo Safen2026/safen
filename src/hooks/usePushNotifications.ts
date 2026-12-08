@@ -2,12 +2,15 @@ import { useEffect } from 'react';
 import { Platform } from 'react-native';
 import * as Device from 'expo-device';
 import Constants from 'expo-constants';
+import { router } from 'expo-router';
 import { supabase } from '../lib/supabase';
 import { Notifications, isExpoGo } from '../lib/expoNotifications';
 
+/** High-priority channel reserved strictly for SOS, check-in, and emergency alerts. */
+export const EMERGENCY_CHANNEL_ID = 'default';
 
-
-
+/** Separate lower-priority channel for optional 7:00 AM daily local safety briefings. */
+export const SAFETY_UPDATES_CHANNEL_ID = 'safety_updates';
 
 // Foreground behavior: show a banner + play a sound even while the app
 // is open. Without this handler, Expo suppresses notifications whenever
@@ -24,28 +27,72 @@ if (!isExpoGo && Notifications) {
   });
 }
 
-// Registers this device for push and saves the Expo push token onto the
-// user's profile row so the send-push Edge Function can target it.
-// Requires a physical device + a dev build (won't work in Expo Go on
-// SDK 53+, and simulators/emulators can't receive push at all).
+function handleNotificationRoute(data: Record<string, unknown> | undefined) {
+  if (!data) return;
+  if (data.screen === 'updates' || data.type === 'safety_update') {
+    router.push('/(tabs)/updates');
+  } else if (data.screen === 'medical-profile') {
+    router.push('/medical-profile');
+  }
+}
+
+// Registers this device for push, creates separate emergency vs. updates
+// Android channels, handles cold-start + warm notification taps, and saves the Expo push token.
 export function usePushNotifications(userId: string | null | undefined) {
   useEffect(() => {
     if (!userId) return;
     registerForPushNotifications(userId);
   }, [userId]);
+
+  useEffect(() => {
+    if (isExpoGo || !Notifications) return;
+
+    // Handle notification tap when app was completely closed (cold start)
+    Notifications.getLastNotificationResponseAsync?.()
+      .then((response) => {
+        const data = response?.notification?.request?.content?.data as
+          | Record<string, unknown>
+          | undefined;
+        handleNotificationRoute(data);
+      })
+      .catch(() => {});
+
+    // Handle notification tap while app is backgrounded or foregrounded
+    const subscription = Notifications.addNotificationResponseReceivedListener((response) => {
+      const data = response?.notification?.request?.content?.data as
+        | Record<string, unknown>
+        | undefined;
+      handleNotificationRoute(data);
+    });
+
+    return () => {
+      subscription.remove();
+    };
+  }, []);
 }
 
 async function registerForPushNotifications(userId: string) {
   if (isExpoGo || !Notifications) return;
 
   try {
+    let updatesChannelReady = Platform.OS !== 'android';
+
     if (Platform.OS === 'android') {
-      await Notifications.setNotificationChannelAsync('default', {
-        name: 'default',
+      await Notifications.setNotificationChannelAsync(EMERGENCY_CHANNEL_ID, {
+        name: 'Emergency & SOS Alerts',
         importance: Notifications.AndroidImportance.MAX,
         vibrationPattern: [0, 250, 250, 250],
         sound: 'default',
       });
+
+      await Notifications.setNotificationChannelAsync(SAFETY_UPDATES_CHANNEL_ID, {
+        name: 'Local Safety Updates',
+        description: 'Optional daily safety briefing from your area at 7:00 AM',
+        importance: Notifications.AndroidImportance.DEFAULT,
+        vibrationPattern: [0, 150],
+        sound: 'default',
+      });
+      updatesChannelReady = true;
     }
 
     if (!Device.isDevice) {
@@ -68,7 +115,10 @@ async function registerForPushNotifications(userId: string) {
 
     const { error } = await supabase
       .from('profiles')
-      .update({ expo_push_token: token })
+      .update({
+        expo_push_token: token,
+        updates_channel_ready: updatesChannelReady,
+      })
       .eq('id', userId);
 
     if (error) console.warn('Failed to save push token:', error.message);

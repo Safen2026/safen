@@ -14,7 +14,7 @@ import * as Location from 'expo-location';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../context/ThemeContext';
-import { formatAddress } from '../utils/location';
+import { formatCoordinateLabel, resolveAddressFromGeocode } from '../utils/location';
 import type { ThemeColors } from '../constants/Theme';
 
 export type PinData = {
@@ -47,15 +47,24 @@ export function PinDetailsModal({ visible, pin, onClose }: PinDetailsModalProps)
       setAddress(null);
       Location.reverseGeocodeAsync({ latitude: pin.latitude, longitude: pin.longitude })
         .then((result) => {
-          if (isMounted && result && result.length > 0) {
-            const formatted = formatAddress(result[0]);
-            setAddress(formatted);
-          } else if (isMounted) {
-            setAddress('Address unknown');
+          if (isMounted) {
+            setAddress(
+              resolveAddressFromGeocode(result, {
+                latitude: pin.latitude,
+                longitude: pin.longitude,
+              }),
+            );
           }
         })
         .catch(() => {
-          if (isMounted) setAddress('Address unknown');
+          if (isMounted) {
+            setAddress(
+              formatCoordinateLabel({
+                latitude: pin.latitude,
+                longitude: pin.longitude,
+              }),
+            );
+          }
         })
         .finally(() => {
           if (isMounted) setLoadingAddress(false);
