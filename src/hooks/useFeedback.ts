@@ -1,5 +1,5 @@
 import { customAlert } from '../utils/customAlert';
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useMemo } from 'react';
 import { supabase } from '../lib/supabase';
 import {} from 'react-native';
 import { useSession } from '../context/SessionContext';
@@ -57,5 +57,5 @@ export const useFeedback = () => {
     }
   }, [session?.user?.id]);
 
-  return { submitFeedback, isSubmitting };
+  return useMemo(() => ({ submitFeedback, isSubmitting }), [submitFeedback, isSubmitting]);
 };

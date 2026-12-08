@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { AppState, AppStateStatus } from 'react-native';
 import * as Updates from 'expo-updates';
 import { supabase } from '../lib/supabase';
@@ -92,9 +92,9 @@ export function useAppUpdates() {
     setIsUpdateReady(false);
   }, []);
 
-  return {
+  return useMemo(() => ({
     isUpdateReady,
     applyUpdate,
-    dismissUpdate
-  };
+    dismissUpdate,
+  }), [isUpdateReady, applyUpdate, dismissUpdate]);
 }

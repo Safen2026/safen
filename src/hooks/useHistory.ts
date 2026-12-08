@@ -168,13 +168,13 @@ export function useHistory() {
     return groups;
   }, [filteredItems]);
 
-  return {
+  return useMemo(() => ({
     items: groupedItems,
     loading,
     refreshing,
     activeFilter,
     setActiveFilter,
     onRefresh,
-    hasItems: groupedItems.length > 0
-  };
+    hasItems: groupedItems.length > 0,
+  }), [groupedItems, loading, refreshing, activeFilter, onRefresh]);
 }

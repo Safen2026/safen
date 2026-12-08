@@ -8,10 +8,18 @@
       "policy": "appVersion"
     },
     "updates": {
-      "url": "https://u.expo.dev/91afa9ad-f350-4ac7-b9f9-255bc59225c7"
+      "url": "https://u.expo.dev/91afa9ad-f350-4ac7-b9f9-255bc59225c7",
+      "codeSigningCertificate": "./certs/certificate.pem",
+      "codeSigningMetadata": {
+        "keyid": "main",
+        "alg": "rsa-v1_5-sha256"
+      }
     },
     "orientation": "portrait",
-    "platforms": ["ios", "android"],
+    "platforms": [
+      "ios",
+      "android"
+    ],
     "icon": "./assets/logo.png",
     "userInterfaceStyle": "automatic",
     "splash": {
@@ -25,7 +33,11 @@
       "googleServicesFile": "./GoogleService-Info.plist",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
-        "UIBackgroundModes": ["location", "fetch", "audio"],
+        "UIBackgroundModes": [
+          "location",
+          "fetch",
+          "audio"
+        ],
         "NSLocationAlwaysAndWhenInUseUsageDescription": "SAFEN needs background location access to update your live coordinates for emergency contacts during an active SOS.",
         "NSLocationWhenInUseUsageDescription": "SAFEN uses your location to display nearby safety alerts and share your location when reporting incidents or triggering SOS.",
         "NSLocationAlwaysUsageDescription": "SAFEN tracks your location in the background only during active emergencies so responders can reach you."
@@ -47,14 +59,18 @@
         "RECORD_AUDIO",
         "FOREGROUND_SERVICE",
         "FOREGROUND_SERVICE_LOCATION"
+      ],
+      "blockedPermissions": [
+        "android.permission.SYSTEM_ALERT_WINDOW"
       ]
     },
     "web": {
       "favicon": "./assets/logo.png"
     },
-
     "plugins": [
+      "./plugins/withDisableAllowBackup",
       "expo-router",
+      "expo-secure-store",
       [
         "expo-location",
         {
@@ -63,11 +79,35 @@
           "isAndroidForegroundServiceEnabled": true
         }
       ],
-      ["expo-image-picker", { "photosPermission": "Allow SAFEN to access your photos so you can attach evidence to reports.", "cameraPermission": "Allow SAFEN to access your camera to capture evidence for emergency reports." }],
-      ["expo-av", { "microphonePermission": "Allow SAFEN to access your microphone to record audio evidence for reports." }],
-      ["expo-notifications", { "icon": "./assets/notification-icon.png", "color": "#00875A" }],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow SAFEN to access your photos so you can attach evidence to reports.",
+          "cameraPermission": "Allow SAFEN to access your camera to capture evidence for emergency reports."
+        }
+      ],
+      [
+        "expo-av",
+        {
+          "microphonePermission": "Allow SAFEN to access your microphone to record audio evidence for reports."
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/notification-icon.png",
+          "color": "#00875A"
+        }
+      ],
       "@react-native-community/datetimepicker",
-      ["@react-native-firebase/app", { "ios": { "useFrameworks": "dynamic" } }],
+      [
+        "@react-native-firebase/app",
+        {
+          "ios": {
+            "useFrameworks": "dynamic"
+          }
+        }
+      ],
       "@react-native-firebase/auth"
     ],
     "extra": {

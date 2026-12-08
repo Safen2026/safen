@@ -53,7 +53,8 @@ async function getAcceptedContactIds(userId: string): Promise<string[]> {
     .eq('user_id', userId)
     .eq('is_on_app', true)
     .eq('status', 'accepted')
-    .not('contact_user_id', 'is', null);
+    .not('contact_user_id', 'is', null)
+    .limit(100);
 
   if (error || !contacts || contacts.length === 0) return [];
   return contacts.map(c => c.contact_user_id as string);
@@ -226,17 +227,17 @@ export async function notifyCheckInMissed(params: {
   destination: string;
   latitude?: number | null;
   longitude?: number | null;
-}): Promise<void> {
+}): Promise<boolean> {
   try {
     const { data: { session } } = await supabase.auth.getSession();
     const user = session?.user;
-    if (!user) return;
+    if (!user) return false;
 
     const senderName = await fetchSenderName(user.id);
     const contactIds = await getAcceptedContactIds(user.id);
     if (contactIds.length === 0) {
       console.warn('notifyCheckInMissed: no contacts to notify');
-      return;
+      return true;
     }
 
     const title = `⚠️ Missed Check-In: ${senderName}`;
@@ -256,12 +257,14 @@ export async function notifyCheckInMissed(params: {
     const { error: insertError } = await supabase.from('notifications').insert(rows);
     if (insertError) {
       console.warn('notifyCheckInMissed: failed to insert notifications', insertError.message);
-    } else {
-      if (__DEV__) console.log('[SafeCheckIn] Contact notifications sent for missed check-in.');
+      return false;
     }
+    if (__DEV__) console.log('[SafeCheckIn] Contact notifications sent for missed check-in.');
+    return true;
     // Push is dispatched by the send-push Edge Function via Database Webhook.
   } catch (err) {
     console.warn('notifyCheckInMissed error:', err);
+    return false;
   }
 }
 
@@ -385,13 +388,7 @@ export async function sendPing(recipientId: string): Promise<boolean> {
     const user = session?.user;
     if (!user) return false;
 
-    const { data: profile } = await supabase
-      .from('profiles')
-      .select('full_name')
-      .eq('id', user.id)
-      .maybeSingle();
-
-    const senderName = profile?.full_name?.trim() || 'A Safen user';
+    const senderName = await fetchSenderName(user.id);
 
     const { error } = await supabase.from('notifications').insert({
       recipient_id: recipientId,
@@ -419,13 +416,7 @@ export async function sendPingAck(recipientId: string): Promise<boolean> {
     const user = session?.user;
     if (!user) return false;
 
-    const { data: profile } = await supabase
-      .from('profiles')
-      .select('full_name')
-      .eq('id', user.id)
-      .maybeSingle();
-
-    const myName = profile?.full_name?.trim() || 'A Safen user';
+    const myName = await fetchSenderName(user.id);
 
     const { error } = await supabase.from('notifications').insert({
       recipient_id: recipientId,

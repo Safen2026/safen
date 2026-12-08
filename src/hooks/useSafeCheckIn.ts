@@ -1,6 +1,6 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { Platform } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { secureStorage } from '../lib/secureStorage';
 import type { DateTriggerInput } from 'expo-notifications';
 import { notifyCheckInMissed, notifyCheckInReminder, notifyCheckInDeadline } from '../lib/notifications';
 import { Notifications, isExpoGo } from '../lib/expoNotifications';
@@ -137,7 +137,7 @@ export function useSafeCheckIn() {
 
   // ── Restore persisted session on mount ────────────────────────
   useEffect(() => {
-    AsyncStorage.getItem(STORAGE_KEY).then(raw => {
+    secureStorage.getItem(STORAGE_KEY).then(raw => {
       if (!raw) return;
       try {
         const restored: CheckInSession = JSON.parse(raw);
@@ -214,35 +214,40 @@ export function useSafeCheckIn() {
   useEffect(() => {
     if (!session || !session.notifyContacts || session.contactsAlerted) return;
 
+    let cancelled = false;
     const contactAlertTime = session.deadlineAt + 5 * 60 * 1000;
     const msUntilContactAlert = contactAlertTime - Date.now();
 
-    // If we're already past T+5, fire immediately (catches app-resume scenario).
-    // Write contactsAlerted=true to storage FIRST so a crash/kill during the
-    // Supabase call doesn't cause a double-notification on the next app open.
-    if (msUntilContactAlert <= 0) {
+    const dispatchMissedAlert = async () => {
+      if (__DEV__) console.log('[SafeCheckIn] T+5 min elapsed — alerting contacts for:', session.destination);
+      const sent = await notifyCheckInMissed({ destination: session.destination }).catch((err) => {
+        console.warn('[SafeCheckIn] notifyCheckInMissed failed:', err);
+        return false;
+      });
+      if (!sent || cancelled) return;
+
       const marked = { ...session, contactsAlerted: true };
-      AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(marked))
-        .then(() => setSession(marked))
-        .catch(err => console.warn('[SafeCheckIn] Failed to persist contactsAlerted:', err));
-      notifyCheckInMissed({ destination: session.destination }).catch(err =>
-        console.warn('[SafeCheckIn] notifyCheckInMissed failed:', err)
-      );
-      return;
+      try {
+        await secureStorage.setItem(STORAGE_KEY, JSON.stringify(marked));
+        if (!cancelled) setSession(marked);
+      } catch (err) {
+        console.warn('[SafeCheckIn] Failed to persist contactsAlerted:', err);
+      }
+    };
+
+    if (msUntilContactAlert <= 0) {
+      void dispatchMissedAlert();
+      return () => { cancelled = true; };
     }
 
-    // Otherwise schedule for when T+5 arrives while app is in foreground.
-    // Same atomicity rule: mark contactsAlerted=true in storage before the
-    // network call so a kill-during-upload does not re-fire on next open.
-    const timer = setTimeout(async () => {
-      if (__DEV__) console.log('[SafeCheckIn] T+5 min elapsed — alerting contacts for:', session.destination);
-      const marked = { ...session, contactsAlerted: true };
-      await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(marked));
-      setSession(marked);
-      await notifyCheckInMissed({ destination: session.destination });
+    const timer = setTimeout(() => {
+      void dispatchMissedAlert();
     }, msUntilContactAlert);
 
-    return () => clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [session]);
 
   // ── Start a new session ────────────────────────────────────────
@@ -268,7 +273,7 @@ export function useSafeCheckIn() {
     newSession.contactAlertNotifId = notifIds.contactAlertNotifId;
 
     // Persist so it survives an app restart
-    await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(newSession));
+    await secureStorage.setItem(STORAGE_KEY, JSON.stringify(newSession));
 
     setSession(newSession);
     setIsExpired(false);
@@ -278,7 +283,7 @@ export function useSafeCheckIn() {
   const confirmSafe = useCallback(async () => {
     if (session) {
       await cancelCheckInNotifications(session);
-      await AsyncStorage.removeItem(STORAGE_KEY);
+      await secureStorage.removeItem(STORAGE_KEY);
     }
     setSession(null);
     setIsExpired(false);
@@ -288,13 +293,13 @@ export function useSafeCheckIn() {
   const cancelCheckIn = useCallback(async () => {
     if (session) {
       await cancelCheckInNotifications(session);
-      await AsyncStorage.removeItem(STORAGE_KEY);
+      await secureStorage.removeItem(STORAGE_KEY);
     }
     setSession(null);
     setIsExpired(false);
   }, [session]);
 
-  return {
+  return useMemo(() => ({
     session,
     timeLeftStr,
     isExpired,
@@ -302,5 +307,5 @@ export function useSafeCheckIn() {
     confirmSafe,
     cancelCheckIn,
     isActive: !!session,
-  };
+  }), [session, timeLeftStr, isExpired, startCheckIn, confirmSafe, cancelCheckIn]);
 }

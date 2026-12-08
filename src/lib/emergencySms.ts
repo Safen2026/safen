@@ -15,10 +15,8 @@
 import { Linking } from 'react-native';
 import * as Network from 'expo-network';
 import * as SMS from 'expo-sms';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { getCachedAcceptedContacts } from './contactCache';
 import { supabase } from './supabase';
-
-const getContactsCacheKey = (userId: string) => `safen_cached_contacts_${userId}`;
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -105,39 +103,12 @@ export async function getEmergencyContactPhones(userId: string): Promise<SmsCont
         .map((c) => ({ name: c.name || 'Contact', phone: (c.phone as string).trim() }));
     }
 
-    // Supabase query failed (likely offline) — fall back to AsyncStorage cache
-    const cacheKey = getContactsCacheKey(userId);
-    const raw = await AsyncStorage.getItem(cacheKey);
-    if (!raw) return [];
-
-    // Cache format: { cachedAt: number, contacts: CachedContact[] }
-    // Older builds wrote a plain CachedContact[] — handle both shapes gracefully.
-    // NOTE: We deliberately do NOT expire this cache by time. It refreshes
-    // automatically whenever the user is online. If a contact removes themselves
-    // while the user is offline, that gets cleaned up on the next online sync.
-    // Blocking SOS because a cache is "old" is far more dangerous than sending
-    // to a slightly stale contact list.
-    type CachedContact = { name: string; phone: string; status: string };
-    type CacheEnvelope = { cachedAt?: number; contacts?: CachedContact[] };
-
-    const parsed: CachedContact[] | CacheEnvelope = JSON.parse(raw);
-    const isEnvelope = !Array.isArray(parsed);
-
-    if (isEnvelope) {
-      const { contacts: cachedContacts } = parsed as CacheEnvelope;
-      if (!cachedContacts || cachedContacts.length === 0) {
-        console.warn('[emergencySms] Contact cache envelope is empty — no SMS fallback contacts available.');
-        return [];
-      }
-      return cachedContacts
-        .filter((c) => c.status === 'accepted' && c.phone?.trim().length > 0)
-        .map((c) => ({ name: c.name || 'Contact', phone: c.phone.trim() }));
+    // Supabase query failed (likely offline) — fall back to SecureStore cache
+    const cached = await getCachedAcceptedContacts(userId);
+    if (cached.length === 0) {
+      console.warn('[emergencySms] No accepted contacts found in offline cache.');
     }
-
-    // Legacy plain-array format (no expiry info — accept as-is for backwards compat)
-    return (parsed as CachedContact[])
-      .filter((c) => c.status === 'accepted' && c.phone?.trim().length > 0)
-      .map((c) => ({ name: c.name || 'Contact', phone: c.phone.trim() }));
+    return cached;
   } catch (err) {
     console.warn('Failed to fetch emergency contact phones:', err);
     return [];
@@ -237,7 +208,10 @@ export async function sendEmergencySms(
     // ── Linking fallback (Expo Go / simulator) — primary contact only ─────
     // Use a shorter body here: sms: URIs with very long encoded bodies are
     // silently dropped by some OS URL handlers.
-    const primaryPhone = phones[0];
+    const primaryPhone = phones[0].replace(/[^\d+]/g, '');
+    if (!primaryPhone) {
+      return { success: false, reason: 'no_contacts' };
+    }
     const shortBody = buildShortSmsBody(senderName, coords, type);
     const encodedBody = encodeURIComponent(shortBody);
     const smsUrl = `sms:${primaryPhone}?body=${encodedBody}`;

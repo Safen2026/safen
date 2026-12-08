@@ -3,7 +3,7 @@ import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { View, Image } from 'react-native';
 import { Session } from '@supabase/supabase-js';
-import { supabase } from '../src/lib/supabase';
+import { supabase, getAuthSessionWithOfflineFallback } from '../src/lib/supabase';
 import { SessionContext } from '../src/context/SessionContext';
 import { ThemeProvider, useTheme } from '../src/context/ThemeContext';
 import { usePushNotifications } from '../src/hooks/usePushNotifications';
@@ -30,18 +30,33 @@ export default function RootLayout() {
   // It is called inside RootNavigator, which only renders after loading clears.
 
   useEffect(() => {
-    // Get current session immediately on mount
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setSession(session);
+    let isMounted = true;
+
+    // Get current session immediately on mount (preserving cached session when offline)
+    getAuthSessionWithOfflineFallback().then((resolvedSession) => {
+      if (!isMounted) return;
+      setSession(resolvedSession);
       setLoading(false);
     });
 
-    // Also listen for future auth changes
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      setSession(session);
+    // Also listen for future auth changes without dropping offline sessions on refresh failure
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, nextSession) => {
+      if (!isMounted) return;
+      if (event === 'SIGNED_OUT') {
+        setSession(null);
+        return;
+      }
+      if (nextSession) {
+        setSession(nextSession);
+        return;
+      }
+      getAuthSessionWithOfflineFallback().then((fallback) => {
+        if (isMounted) setSession(fallback);
+      });
     });
 
     return () => {
+      isMounted = false;
       subscription.unsubscribe();
     };
   }, []);

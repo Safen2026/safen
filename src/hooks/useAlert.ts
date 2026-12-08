@@ -1,7 +1,8 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import * as Location from 'expo-location';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { supabase } from '../lib/supabase';
+import { supabase, getAuthSessionWithOfflineFallback } from '../lib/supabase';
+import { getCachedAcceptedContacts } from '../lib/contactCache';
 import type { PostgrestError } from '@supabase/supabase-js';
 import {
   notifyEmergencyContacts,
@@ -48,6 +49,7 @@ export function useAlert() {
   const [activeAlert, setActiveAlert] = useState<ActiveAlert | null>(null);
   const [broadcastScope, setBroadcastScopeState] = useState<BroadcastScope>('both');
   const [isEscalating, setIsEscalating] = useState(false);
+  const isTriggeringRef = useRef(false);
 
   // Load user's default broadcast scope preference from storage
   useEffect(() => {
@@ -193,66 +195,39 @@ export function useAlert() {
     // or restored from the DB after a force-close / restart), do NOT create a new
     // alert row or re-notify contacts. Just surface the existing session.
     // This prevents the "5 force-closes = 5 notifications" bug.
-    if (activeAlert) return 'ok';
+    if (activeAlert || isTriggeringRef.current) return 'ok';
+    isTriggeringRef.current = true;
 
     const effectiveScope = customScope ?? broadcastScope;
 
     setLoading(true);
     setLoadingMessage('Checking connectivity and location...');
 
-    const { data: { session } } = await supabase.auth.getSession();
-    const user = session?.user;
-    if (!user) {
-      setLoading(false);
-      setLoadingMessage(null);
-      return false;
-    }
+    try {
+      const session = await getAuthSessionWithOfflineFallback();
+      const user = session?.user;
+      if (!user) {
+        return false;
+      }
 
-    // 1. FAST LOCATION + CONNECTIVITY CHECK (Run in parallel for speed)
-    const [coords, online] = await Promise.all([
-      getLocation(),
-      isOnline()
-    ]);
+      // 1. FAST LOCATION + CONNECTIVITY CHECK (Run in parallel for speed)
+      const [coords, online] = await Promise.all([
+        getLocation(),
+        isOnline()
+      ]);
 
-    // ── OFFLINE PATH (Zero Supabase Network Calls) ──────────────────────
-    if (!online) {
-      setLoadingMessage('Network unavailable. Preparing SMS fallback...');
+      // ── OFFLINE PATH (Zero Supabase Network Calls) ──────────────────────
+      if (!online) {
+        setLoadingMessage('Network unavailable. Preparing SMS fallback...');
 
-      // Read from the local contact cache. Written by useContacts every time
-      // the contacts list is fetched successfully while online.
-      const cacheKey = `safen_cached_contacts_${user.id}`;
-      const raw = await AsyncStorage.getItem(cacheKey);
+        // Read from the local contact cache. Written by useContacts every time
+        // the contacts list is fetched successfully while online.
+        const smsContacts = await getCachedAcceptedContacts(user.id);
 
-      type CachedContact = { name: string; phone: string; status: string };
-      type CacheEnvelope = { cachedAt?: number; contacts?: CachedContact[] };
-
-      let smsContacts: { name: string; phone: string }[] = [];
-
-      if (raw) {
-        const parsed: CachedContact[] | CacheEnvelope = JSON.parse(raw);
-        const isEnvelope = !Array.isArray(parsed);
-        let contactList: CachedContact[] = [];
-
-        if (isEnvelope) {
-          const { contacts } = parsed as CacheEnvelope;
-          if (contacts && contacts.length > 0) {
-            contactList = contacts;
-          }
-        } else {
-          contactList = parsed as CachedContact[];
+        if (smsContacts.length === 0) {
+          console.warn('[useAlert] Offline SMS skipped: no accepted contacts found in cache.');
+          return 'no_contacts';
         }
-
-        smsContacts = contactList
-          .filter((c) => c.status === 'accepted' && c.phone?.trim().length > 0)
-          .map((c) => ({ name: c.name || 'Contact', phone: c.phone.trim() }));
-      }
-
-      if (smsContacts.length === 0) {
-        console.warn('[useAlert] Offline SMS skipped: no accepted contacts found in cache.');
-        setLoading(false);
-        setLoadingMessage(null);
-        return 'no_contacts';
-      }
 
       // Use cached user metadata for sender name to avoid any network call.
       const senderName = getUserDisplayName(user, null);
@@ -365,7 +340,12 @@ export function useAlert() {
       payload: { alertId: data.id, action: 'created' },
     }).catch(() => {});
 
-    return 'ok';
+      return 'ok';
+    } finally {
+      isTriggeringRef.current = false;
+      setLoading(false);
+      setLoadingMessage(null);
+    }
   }, [getLocation, activeAlert, broadcastScope]);
 
   // ── Cancel ───────────────────────────────────────────────────────────────

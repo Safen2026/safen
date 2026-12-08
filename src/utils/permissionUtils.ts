@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
-import * as Notifications from 'expo-notifications';
+import { Notifications } from '../lib/expoNotifications';
 import { PERMISSIONS_STORAGE_KEY } from '../../app/permissions';
 
 /**
@@ -29,7 +29,7 @@ export async function checkNeedsPermissionsOnboarding(): Promise<boolean> {
     // These are non-blocking reads (~10-15 ms in parallel) — no OS popup appears.
     const [locResult, notifResult] = await Promise.allSettled([
       Location.getForegroundPermissionsAsync(),
-      Notifications.getPermissionsAsync(),
+      Notifications ? Notifications.getPermissionsAsync() : Promise.resolve({ granted: true }),
     ]);
 
     const locGranted = locResult.status === 'fulfilled' && locResult.value.granted;

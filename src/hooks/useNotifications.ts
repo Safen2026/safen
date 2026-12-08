@@ -117,7 +117,9 @@ export function useNotificationsState(): NotificationsContextValue {
     const startPolling = () => {
       if (!pollTimer) {
         pollTimer = setInterval(() => {
-          void fetchNotifications();
+          if (AppState.currentState === 'active') {
+            void fetchNotifications();
+          }
         }, 8_000);
       }
     };

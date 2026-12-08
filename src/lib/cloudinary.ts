@@ -47,20 +47,20 @@ const attemptUpload = async (
   try {
     const info: FileInfo = await getInfoAsync(uri);
     if (!info.exists) {
-      console.warn('[Cloudinary] File does not exist at URI:', uri);
+      if (__DEV__) console.warn('[Cloudinary] File does not exist at URI:', uri);
       return null;
     }
     // Use discriminated union: size is only present when exists === true
     const existingInfo = info as FileInfo & { size?: number };
     const size = existingInfo.size ?? 0;
     if (size === 0) {
-      console.warn('[Cloudinary] File is 0 bytes — skipping upload:', uri);
+      if (__DEV__) console.warn('[Cloudinary] File is 0 bytes — skipping upload:', uri);
       return null;
     }
     if (__DEV__) console.log(`[Cloudinary] File ready: ${size} bytes → ${uri}`);
   } catch (statErr) {
     // getInfoAsync can fail for content:// URIs on some Android versions — proceed anyway
-    console.warn('[Cloudinary] Could not stat file (proceeding anyway):', statErr);
+    if (__DEV__) console.warn('[Cloudinary] Could not stat file (proceeding anyway):', statErr);
   }
 
   // ── Build upload URL ──────────────────────────────────────────────────────

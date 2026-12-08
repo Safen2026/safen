@@ -36,6 +36,8 @@ yarn-error.*
 # macOS
 .DS_Store
 *.pem
+keys/
+!certs/certificate.pem
 
 # local env files
 .env*.local

@@ -1,4 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
+import { CRON_SECRET_HEADER, secretMatches } from "../_shared/auth.ts";
 import { fetchFeedText } from "../_shared/fetchFeed.ts";
 import type { GazetteerTables } from "../_shared/gazetteer.ts";
 import {
@@ -12,8 +13,21 @@ import {
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+const NEWS_CRON_SECRET = Deno.env.get("NEWS_CRON_SECRET");
 
 const db = createClient(SUPABASE_URL, SERVICE_ROLE_KEY);
+
+async function isAuthorizedCaller(req: Request): Promise<boolean> {
+  if (await secretMatches(req.headers.get(CRON_SECRET_HEADER), NEWS_CRON_SECRET)) {
+    return true;
+  }
+  const authHeader = req.headers.get("Authorization");
+  if (!authHeader?.startsWith("Bearer ")) return false;
+  const jwt = authHeader.slice(7).trim();
+  if (!jwt) return false;
+  const { data, error } = await db.auth.getUser(jwt);
+  return !error && Boolean(data?.user?.id);
+}
 
 // Module scope: a warm isolate reuses the tables, so the compiled matcher is reused too.
 const loadGazetteer = cachedLoader(async (): Promise<GazetteerTables> => {
@@ -32,6 +46,10 @@ const loadGazetteer = cachedLoader(async (): Promise<GazetteerTables> => {
 }, GAZETTEER_TTL_MS);
 
 Deno.serve(async (req) => {
+  if (!(await isAuthorizedCaller(req))) {
+    return new Response("unauthorized", { status: 401 });
+  }
+
   let body: { stateCode?: unknown; lgaCode?: unknown };
   try {
     const parsed = await req.json();

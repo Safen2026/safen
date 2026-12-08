@@ -1,7 +1,7 @@
 import React, { useCallback } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import * as Linking from 'expo-linking';
+import { openSafeHttpUrl } from '../utils/location';
 import { useTheme } from '../context/ThemeContext';
 import { Shadows } from '../constants/Theme';
 import { useSafetyFeed } from '../hooks/useSafetyFeed';
@@ -109,7 +109,7 @@ const SafetyFeedComponent = ({ limit = 4, onSeeAll }: SafetyFeedProps) => {
 
   // Stable handler: opening a deep-link only depends on the row's URL
   const handleOpen = useCallback((row: FeedRow) => {
-    if (row.kind === 'news' && row.deep_link) void Linking.openURL(row.deep_link);
+    if (row.kind === 'news' && row.deep_link) void openSafeHttpUrl(row.deep_link);
   }, []);
 
   return (

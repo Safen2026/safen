@@ -12,7 +12,7 @@
  *     even if WebSockets temporarily disconnect.
  */
 
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { AppState, AppStateStatus } from 'react-native';
 import { supabase } from '../lib/supabase';
 import { radarEvents } from '../lib/events';
@@ -210,7 +210,9 @@ export function useRadarAlerts({
     if (latitude == null || longitude == null) return;
 
     const intervalId = setInterval(() => {
-      fetchAlerts(true);
+      if (AppState.currentState === 'active') {
+        fetchAlerts(true);
+      }
     }, HEARTBEAT_POLL_INTERVAL_MS);
 
     return () => {
@@ -282,7 +284,9 @@ export function useRadarAlerts({
     fetchBreadcrumbs(selectedAlertId);
   }, [selectedAlertId, fetchBreadcrumbs]);
 
-  return {
+  const refresh = useCallback(() => fetchAlerts(false), [fetchAlerts]);
+
+  return useMemo(() => ({
     alerts,
     loading,
     error,
@@ -290,6 +294,6 @@ export function useRadarAlerts({
     setSelectedAlertId,
     breadcrumbs,
     breadcrumbsLoading,
-    refresh: () => fetchAlerts(false),
-  };
+    refresh,
+  }), [alerts, loading, error, selectedAlertId, breadcrumbs, breadcrumbsLoading, refresh]);
 }

@@ -10,7 +10,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useTheme } from '../context/ThemeContext';
 import type { ThemeColors } from '../constants/Theme';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { secureStorage } from '../lib/secureStorage';
+import { getContactsCacheKey, parseCachedContacts } from '../lib/contactCache';
 import { supabase } from '../lib/supabase';
 import { contactEvents } from '../lib/events';
 import { Shadows } from '../constants/Theme';
@@ -23,11 +24,6 @@ type Contact = {
   avatar_url: string | null;
   status?: string;
 };
-
-type CachedContact = { name: string; phone: string; status: string };
-
-// Must stay in sync with the key written by useContacts.ts
-const getContactsCacheKey = (userId: string) => `safen_cached_contacts_${userId}`;
 
 const MAX_VISIBLE = 5;
 
@@ -94,12 +90,9 @@ export const SafetyNetworkRow = React.memo(() => {
         if (!session?.user || !isMountedRef.current) return;
 
         // Step 1: Read from cache immediately so names appear before any network call.
-        const raw = await AsyncStorage.getItem(getContactsCacheKey(session.user.id));
+        const raw = await secureStorage.getItem(getContactsCacheKey(session.user.id));
         if (raw && isMountedRef.current) {
-          const parsed = JSON.parse(raw);
-          const cachedList: CachedContact[] = Array.isArray(parsed)
-            ? parsed
-            : (Array.isArray(parsed?.contacts) ? parsed.contacts : []);
+          const cachedList = parseCachedContacts(raw);
 
           if (cachedList.length > 0) {
             setContacts(

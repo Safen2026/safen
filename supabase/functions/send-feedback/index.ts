@@ -23,14 +23,19 @@ declare const Deno: {
 
 // @ts-ignore
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { WEBHOOK_SECRET_HEADER, secretMatches } from '../_shared/auth.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
 const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY')!;
 const RECIPIENT_EMAIL = Deno.env.get('GMAIL_ADDRESS');
+const FEEDBACK_WEBHOOK_SECRET = Deno.env.get('FEEDBACK_WEBHOOK_SECRET');
 
 Deno.serve(async (req) => {
   try {
+    if (!(await secretMatches(req.headers.get(WEBHOOK_SECRET_HEADER), FEEDBACK_WEBHOOK_SECRET))) {
+      return new Response('unauthorized', { status: 401 });
+    }
     const payload = await req.json();
     const feedback = payload.record;
 

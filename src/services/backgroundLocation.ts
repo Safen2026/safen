@@ -33,7 +33,7 @@ TaskManager.defineTask(SAFEN_BACKGROUND_LOCATION_TASK, async ({ data, error }) =
     const alertId = await AsyncStorage.getItem(ACTIVE_ALERT_ID_STORAGE_KEY);
     if (!alertId) {
       // No active emergency in progress — clear storage and stop the task.
-      console.log('[BackgroundLocationTask] No active alert in storage. Stopping updates.');
+      if (__DEV__) console.log('[BackgroundLocationTask] No active alert in storage. Stopping updates.');
       await AsyncStorage.removeItem(ACTIVE_ALERT_ID_STORAGE_KEY).catch((err) => {
         console.warn('[BackgroundLocationTask] Failed to remove alert ID from storage:', err);
       });
@@ -55,12 +55,13 @@ TaskManager.defineTask(SAFEN_BACKGROUND_LOCATION_TASK, async ({ data, error }) =
       .select('id');
 
     if (alertUpdateErr) {
-      console.warn('[BackgroundLocationTask] Failed to update alert location:', alertUpdateErr.message);
+      console.warn('[BackgroundLocationTask] Failed to update alert location (keeping tracking active):', alertUpdateErr.message);
+      return;
     }
 
-    // If the alert is no longer active (update matched 0 rows), self-stop.
+    // If the alert is no longer active (update matched 0 rows with no error), self-stop.
     if (!updatedRows || updatedRows.length === 0) {
-      console.log('[BackgroundLocationTask] Alert no longer active. Stopping task.');
+      if (__DEV__) console.log('[BackgroundLocationTask] Alert no longer active. Stopping task.');
       await AsyncStorage.removeItem(ACTIVE_ALERT_ID_STORAGE_KEY).catch((err) => {
         console.warn('[BackgroundLocationTask] Failed to remove alert ID from storage:', err);
       });
@@ -120,7 +121,7 @@ export async function startBackgroundLocationTracking(alertId: string): Promise<
     const existingBackgroundStatus = bgPerm?.status;
 
     if (existingBackgroundStatus !== 'granted') {
-      console.log('[BackgroundLocation] Background location permission not granted. Foreground tracking will handle updates.');
+      if (__DEV__) console.log('[BackgroundLocation] Background location permission not granted. Foreground tracking will handle updates.');
       await AsyncStorage.setItem(ACTIVE_ALERT_ID_STORAGE_KEY, alertId);
       return true;
     }
@@ -134,7 +135,7 @@ export async function startBackgroundLocationTracking(alertId: string): Promise<
       return false;
     });
     if (isStarted) {
-      console.log('[BackgroundLocation] Task already running for alert:', alertId);
+      if (__DEV__) console.log('[BackgroundLocation] Task already running for alert:', alertId);
       return true;
     }
 
@@ -153,7 +154,7 @@ export async function startBackgroundLocationTracking(alertId: string): Promise<
       pausesUpdatesAutomatically: false,
     });
 
-    console.log('[BackgroundLocation] Started background tracking for alert:', alertId);
+    if (__DEV__) console.log('[BackgroundLocation] Started background tracking for alert:', alertId);
     return true;
   } catch (err) {
     console.error('[BackgroundLocation] Failed to start background tracking:', err);
@@ -179,7 +180,7 @@ export async function stopBackgroundLocationTracking(): Promise<void> {
     });
     if (hasStarted) {
       await Location.stopLocationUpdatesAsync(SAFEN_BACKGROUND_LOCATION_TASK);
-      console.log('[BackgroundLocation] Stopped background location tracking.');
+      if (__DEV__) console.log('[BackgroundLocation] Stopped background location tracking.');
     }
   } catch (err) {
     console.error('[BackgroundLocation] Error stopping background location tracking:', err);

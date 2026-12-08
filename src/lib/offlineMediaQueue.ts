@@ -66,28 +66,41 @@ export async function getPendingUploads(): Promise<OfflineMediaItem[]> {
  */
 async function syncUrlToAlert(alertId: string, url: string): Promise<boolean> {
   try {
-    const { data: alertRow } = await supabase
-      .from('alerts')
-      .select('media_paths')
-      .eq('id', alertId)
-      .maybeSingle();
+    const { error } = await supabase.rpc('append_alert_media', {
+      p_alert_id: alertId,
+      p_media_url: url,
+    });
 
-    const existingPaths: string[] = Array.isArray(alertRow?.media_paths) ? alertRow.media_paths : [];
-    if (existingPaths.includes(url)) return true;
+    if (!error) return true;
 
-    const updatedPaths = [...existingPaths, url];
-    const { error } = await supabase
-      .from('alerts')
-      .update({ media_paths: updatedPaths })
-      .eq('id', alertId);
+    // Fallback if migration has not been applied yet
+    if (error.code === 'PGRST202' || error.code === '42883') {
+      const { data: alertRow } = await supabase
+        .from('alerts')
+        .select('media_paths')
+        .eq('id', alertId)
+        .maybeSingle();
 
-    if (error) {
-      console.warn('[OfflineMediaQueue] DB sync error:', error.message);
-      return false;
+      const existingPaths: string[] = Array.isArray(alertRow?.media_paths) ? alertRow.media_paths : [];
+      if (existingPaths.includes(url)) return true;
+
+      const updatedPaths = [...existingPaths, url];
+      const { error: fallbackErr } = await supabase
+        .from('alerts')
+        .update({ media_paths: updatedPaths })
+        .eq('id', alertId);
+
+      if (fallbackErr) {
+        if (__DEV__) console.warn('[OfflineMediaQueue] DB sync error:', fallbackErr.message);
+        return false;
+      }
+      return true;
     }
-    return true;
+
+    if (__DEV__) console.warn('[OfflineMediaQueue] DB sync error:', error.message);
+    return false;
   } catch (err) {
-    console.warn('[OfflineMediaQueue] DB sync exception:', err);
+    if (__DEV__) console.warn('[OfflineMediaQueue] DB sync exception:', err);
     return false;
   }
 }

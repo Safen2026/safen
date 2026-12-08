@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 import { useColorScheme } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { LightTheme, DarkTheme } from '../constants/Theme';
@@ -57,21 +57,22 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
     AsyncStorage.removeItem(THEME_STORAGE_KEY).catch(() => {});
   }, [systemColorScheme]);
 
-  const toggleTheme = async () => {
-    const newTheme = !isDark;
-    setIsDark(newTheme);
-    setUserOverride(newTheme);
-    try {
-      await AsyncStorage.setItem(THEME_STORAGE_KEY, newTheme ? 'dark' : 'light');
-    } catch (e) {
-      console.warn('Failed to save theme preference:', e);
-    }
-  };
+  const toggleTheme = useCallback(async () => {
+    setIsDark((prev) => {
+      const newTheme = !prev;
+      setUserOverride(newTheme);
+      AsyncStorage.setItem(THEME_STORAGE_KEY, newTheme ? 'dark' : 'light').catch((e) => {
+        console.warn('Failed to save theme preference:', e);
+      });
+      return newTheme;
+    });
+  }, []);
 
   const colors = isDark ? DarkTheme : LightTheme;
+  const value = useMemo(() => ({ isDark, colors, toggleTheme }), [isDark, colors, toggleTheme]);
 
   return (
-    <ThemeContext.Provider value={{ isDark, colors, toggleTheme }}>
+    <ThemeContext.Provider value={value}>
       {children}
     </ThemeContext.Provider>
   );

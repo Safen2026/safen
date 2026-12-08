@@ -33,7 +33,8 @@ export function useSOSFeed(alertId: string | null) {
         .from('sos_events')
         .select('*, profiles(full_name)')
         .eq('alert_id', alertId)
-        .order('created_at', { ascending: true }); // Chronological order
+        .order('created_at', { ascending: true })
+        .limit(100);
 
       if (error) {
         console.error('Error fetching SOS events:', error);

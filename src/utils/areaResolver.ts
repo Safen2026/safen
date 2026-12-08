@@ -75,6 +75,35 @@ export async function syncPresenceLocation(
   await syncInFlight;
 }
 
+type GazetteerRow = { code: string; name: string };
+
+let cachedStates: GazetteerRow[] | null = null;
+const cachedLgasByState = new Map<string, GazetteerRow[]>();
+
+async function getStates(): Promise<GazetteerRow[] | null> {
+  if (cachedStates) return cachedStates;
+  const { data: states, error: statesErr } = await supabase
+    .from('ng_states')
+    .select('code, name');
+  if (statesErr || !states) return null;
+  cachedStates = states;
+  return states;
+}
+
+async function getLgas(stateCode: string): Promise<GazetteerRow[]> {
+  const cached = cachedLgasByState.get(stateCode);
+  if (cached) return cached;
+  const { data: lgas } = await supabase
+    .from('ng_lgas')
+    .select('code, name')
+    .eq('state_code', stateCode);
+  const rows = lgas ?? [];
+  if (rows.length > 0) {
+    cachedLgasByState.set(stateCode, rows);
+  }
+  return rows;
+}
+
 /**
  * Resolves Nigerian state and LGA codes from a coordinate pair using device
  * reverse-geocoding matched against the gazetteer tables.
@@ -89,10 +118,8 @@ export async function resolveAreaFromCoords(
       return { stateCode: null, lgaCode: null, reason: 'no geocode result' };
     }
 
-    const { data: states, error: statesErr } = await supabase
-      .from('ng_states')
-      .select('code, name');
-    if (statesErr || !states) {
+    const states = await getStates();
+    if (!states) {
       return { stateCode: null, lgaCode: null, reason: 'state list' };
     }
 
@@ -103,11 +130,8 @@ export async function resolveAreaFromCoords(
 
     let lgaCode: string | null = null;
     if (place.subregion) {
-      const { data: lgas } = await supabase
-        .from('ng_lgas')
-        .select('code, name')
-        .eq('state_code', stateCode);
-      lgaCode = matchLga(place.subregion, lgas ?? []);
+      const lgas = await getLgas(stateCode);
+      lgaCode = matchLga(place.subregion, lgas);
     }
 
     return { stateCode, lgaCode };

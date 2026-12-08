@@ -17,9 +17,11 @@
 // fires Expo push notifications directly.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { CRON_SECRET_HEADER, secretMatches } from '../_shared/auth.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+const CRON_SECRET = Deno.env.get('MEDICAL_CRON_SECRET') ?? Deno.env.get('NEWS_CRON_SECRET');
 
 const supabase = createClient(SUPABASE_URL, SERVICE_ROLE_KEY);
 
@@ -61,6 +63,9 @@ const calcCompleteness = (mp: MedicalProfileRecord | null | undefined): number =
 
 Deno.serve(async () => {
   try {
+    if (!(await secretMatches(req.headers.get(CRON_SECRET_HEADER), CRON_SECRET))) {
+      return new Response('unauthorized', { status: 401 });
+    }
     const now = new Date();
     const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
     const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
@@ -165,6 +170,6 @@ Deno.serve(async () => {
     return new Response(`Sent ${messages.length} reminders`, { status: 200 });
   } catch (err) {
     console.error('medical-profile-reminder error:', err);
-    return new Response(`Error: ${err}`, { status: 500 });
+    return new Response('Internal error', { status: 500 });
   }
 });

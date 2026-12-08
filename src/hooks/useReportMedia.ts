@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback, useEffect } from 'react';
+import { useState, useRef, useCallback, useEffect, useMemo } from 'react';
 import { Animated } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import * as Haptics from 'expo-haptics';
@@ -47,7 +47,7 @@ export function useReportMedia() {
     if (!result.canceled && result.assets[0].uri) {
       setMediaFiles(prev => [...prev, result.assets[0].uri]);
     }
-  }, [mediaFiles.length, showError]);
+  }, [mediaFiles.length, showError, triggerHaptic]);
 
   const handleRecordVideo = useCallback(async () => {
     triggerHaptic(Haptics.ImpactFeedbackStyle.Medium);
@@ -72,7 +72,7 @@ export function useReportMedia() {
     if (!result.canceled && result.assets[0].uri) {
       setMediaFiles(prev => [...prev, result.assets[0].uri]);
     }
-  }, [mediaFiles.length, showError]);
+  }, [mediaFiles.length, showError, triggerHaptic]);
 
   const handlePickLibrary = useCallback(async () => {
     triggerHaptic(Haptics.ImpactFeedbackStyle.Medium);
@@ -101,7 +101,7 @@ export function useReportMedia() {
       const newUris = result.assets.map(a => a.uri);
       setMediaFiles(prev => [...prev, ...newUris].slice(0, 4));
     }
-  }, [mediaFiles.length, showError]);
+  }, [mediaFiles.length, showError, triggerHaptic]);
 
   const [recordingDuration, setRecordingDuration] = useState(0);
 
@@ -158,7 +158,7 @@ export function useReportMedia() {
     } catch {
       showError('Error', 'Failed to start recording.');
     }
-  }, [mediaFiles.length, pulseAnim, showError]);
+  }, [mediaFiles.length, pulseAnim, showError, triggerHaptic]);
 
   const stopRecording = useCallback(async () => {
     triggerHaptic(Haptics.ImpactFeedbackStyle.Light);
@@ -182,7 +182,7 @@ export function useReportMedia() {
     // Stop the exact loop instance created in startRecording.
     pulseLoopRef.current?.stop();
     pulseLoopRef.current = null;
-  }, [recording, pulseAnim]);
+  }, [recording, pulseAnim, triggerHaptic]);
 
   // Unmount-only cleanup: releases the microphone if the user navigates away
   // while recording is active. Uses a ref (not state) so this effect runs
@@ -204,7 +204,7 @@ export function useReportMedia() {
     setSelectedPreview(null);
   }, []);
 
-  return {
+  return useMemo(() => ({
     mediaFiles,
     selectedPreview,
     setSelectedPreview,
@@ -220,5 +220,20 @@ export function useReportMedia() {
     removeMedia,
     clearSelectedPreview,
     clearMedia,
-  };
+  }), [
+    mediaFiles,
+    selectedPreview,
+    recording,
+    recordingDuration,
+    pulseAnim,
+    showError,
+    handleTakePhoto,
+    handleRecordVideo,
+    handlePickLibrary,
+    startRecording,
+    stopRecording,
+    removeMedia,
+    clearSelectedPreview,
+    clearMedia,
+  ]);
 }

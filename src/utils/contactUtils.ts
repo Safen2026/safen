@@ -7,6 +7,19 @@ export const toE164Nigeria = (raw: string): string => {
   return `+${digits}`;
 };
 
+/**
+ * Generates deduplicated candidate phone formats (E.164, no-plus, raw digits,
+ * and 0-prefixed Nigerian local format) for matching profiles.phone.
+ */
+export const getPhoneLookupFormats = (raw: string): string[] => {
+  const digits = raw.replace(/\D/g, '');
+  if (!digits) return [];
+  const e164 = toE164Nigeria(raw);
+  const withoutPlus = e164.replace(/^\+/, '');
+  const localZero = withoutPlus.startsWith('234') ? `0${withoutPlus.slice(3)}` : null;
+  return [...new Set([e164, withoutPlus, digits, ...(localZero ? [localZero] : [])])];
+};
+
 export const isValidPhone = (raw: string): boolean => {
   const digits = raw.replace(/\D/g, '');
   if (digits.startsWith('234')) return digits.length === 13;

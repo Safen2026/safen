@@ -1,17 +1,14 @@
 import { useState, useCallback, useRef, useEffect, useMemo } from 'react';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { secureStorage } from '../lib/secureStorage';
+import { getContactsCacheKey, parseCachedContacts, type CachedContact } from '../lib/contactCache';
 import { supabase } from '../lib/supabase';
 import { notifyContactAdded } from '../lib/notifications';
-import { toE164Nigeria } from '../utils/contactUtils';
+import { getPhoneLookupFormats } from '../utils/contactUtils';
 import { Contact } from '../components/ContactDetailsModal';
 import { contactEvents } from '../lib/events';
 import { getUserDisplayName } from '../utils/userUtils';
 
-const getContactsCacheKey = (userId: string) => `safen_cached_contacts_${userId}`;
 const getProtectingCacheKey = (userId: string) => `safen_cached_protecting_${userId}`;
-
-/** Shape stored in AsyncStorage for offline SMS fallback. */
-export type CachedContact = { name: string; phone: string; status: string };
 
 /** Lightweight shape stored for the protecting contacts cache. */
 type CachedProtectingContact = { id: string; name: string; phone: string; avatar_url: string | null };
@@ -45,13 +42,13 @@ export function useContacts() {
 
         const uid = session.user.id;
         const [rawContacts, rawProtecting] = await Promise.all([
-          AsyncStorage.getItem(getContactsCacheKey(uid)),
-          AsyncStorage.getItem(getProtectingCacheKey(uid)),
+          secureStorage.getItem(getContactsCacheKey(uid)),
+          secureStorage.getItem(getProtectingCacheKey(uid)),
         ]);
         if (!isMounted) return;
 
         if (rawContacts) {
-          const cached: CachedContact[] = JSON.parse(rawContacts);
+          const cached = parseCachedContacts(rawContacts);
           setContacts(cached.map((c, i) => ({
             id: `cached_${i}`,
             name: c.name,
@@ -104,7 +101,8 @@ export function useContacts() {
           profiles:contact_user_id(avatar_url)
         `)
         .eq('user_id', user.id)
-        .order('created_at', { ascending: true }),
+        .order('created_at', { ascending: true })
+        .limit(100),
       supabase
         .from('emergency_contacts')
         .select(`
@@ -114,6 +112,7 @@ export function useContacts() {
         .eq('contact_user_id', user.id)
         .eq('status', 'accepted')
         .order('created_at', { ascending: true })
+        .limit(100)
     ]);
 
     interface RawMyContact {
@@ -139,7 +138,7 @@ export function useContacts() {
           status: c.status,
         })),
       };
-      AsyncStorage.setItem(getContactsCacheKey(user.id), JSON.stringify(snapshot)).catch((err) => {
+      secureStorage.setItem(getContactsCacheKey(user.id), JSON.stringify(snapshot)).catch((err) => {
         console.warn('[useContacts] Failed to update contacts cache:', err);
       });
     }
@@ -172,7 +171,7 @@ export function useContacts() {
         phone: c.phone,
         avatar_url: c.avatar_url ?? null,
       }));
-      AsyncStorage.setItem(getProtectingCacheKey(user.id), JSON.stringify(protectingSnapshot)).catch(err => {
+      secureStorage.setItem(getProtectingCacheKey(user.id), JSON.stringify(protectingSnapshot)).catch(err => {
         console.warn('[useContacts] Failed to update protecting cache:', err);
       });
     }
@@ -182,27 +181,32 @@ export function useContacts() {
 
   // Realtime: auto-refresh when any row involving this user changes on either side.
   useEffect(() => {
+    let isMounted = true;
     let channel: ReturnType<typeof supabase.channel> | null = null;
     (async () => {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) return;
+      const { data: { session } } = await supabase.auth.getSession();
+      const userId = session?.user?.id;
+      if (!isMounted || !userId) return;
       channel = supabase
-        .channel(`emergency_contacts:${user.id}`)
+        .channel(`emergency_contacts:${userId}`)
         .on('postgres_changes', {
           event: '*',
           schema: 'public',
           table: 'emergency_contacts',
-          filter: `user_id=eq.${user.id}`,
+          filter: `user_id=eq.${userId}`,
         }, () => fetchContacts())
         .on('postgres_changes', {
           event: '*',
           schema: 'public',
           table: 'emergency_contacts',
-          filter: `contact_user_id=eq.${user.id}`,
+          filter: `contact_user_id=eq.${userId}`,
         }, () => fetchContacts())
         .subscribe();
     })();
-    return () => { if (channel) supabase.removeChannel(channel); };
+    return () => {
+      isMounted = false;
+      if (channel) supabase.removeChannel(channel);
+    };
   }, [fetchContacts]);
 
   // Instant refresh: fires the moment the sender's phone receives the accepted/declined notification
@@ -225,40 +229,39 @@ export function useContacts() {
     unverified.forEach(c => recheckedIdsRef.current.add(c.id));
 
     const runRecheck = async () => {
+      const formatsByContact = unverified.map((contact) => ({
+        contact,
+        formats: getPhoneLookupFormats(contact.phone),
+      }));
+      const allFormats = [...new Set(formatsByContact.flatMap((entry) => entry.formats))];
+      if (allFormats.length === 0) return;
+
+      const { data: matches, error } = await supabase.rpc('lookup_users_by_phones', {
+        p_phones: allFormats,
+      });
+      if (error || !Array.isArray(matches) || matches.length === 0) return;
+
+      const phoneToUserId = new Map<string, string>();
+      for (const row of matches as { phone?: string; user_id?: string }[]) {
+        if (row.phone && row.user_id) {
+          phoneToUserId.set(row.phone, row.user_id);
+        }
+      }
+
       let anyUpdated = false;
+      const { data: { session } } = await supabase.auth.getSession();
+      const myName = session?.user ? getUserDisplayName(session.user) : 'A Safen user';
 
-      for (const contact of unverified) {
-        const e164 = toE164Nigeria(contact.phone);
-        const withoutPlus = e164.replace(/^\+/, '');
-        const digits = contact.phone.replace(/\D/g, '');
-        const formats = [...new Set([e164, withoutPlus, digits])];
+      for (const { contact, formats } of formatsByContact) {
+        const foundId = formats.map((fmt) => phoneToUserId.get(fmt)).find(Boolean) ?? null;
+        if (!foundId) continue;
 
-        let foundId = null;
-        for (const fmt of formats) {
-          const { data } = await supabase
-            .from('profiles')
-            .select('id')
-            .eq('phone', fmt)
-            .maybeSingle();
-          if (data) {
-            foundId = data.id;
-            break;
-          }
-        }
-
-        if (foundId) {
-          await supabase
-            .from('emergency_contacts')
-            .update({ is_on_app: true, contact_user_id: foundId })
-            .eq('id', contact.id);
-          anyUpdated = true;
-
-          const { data: { user: me } } = await supabase.auth.getUser();
-          if (me) {
-            const myName = getUserDisplayName(me);
-            notifyContactAdded(foundId, myName);
-          }
-        }
+        await supabase
+          .from('emergency_contacts')
+          .update({ is_on_app: true, contact_user_id: foundId })
+          .eq('id', contact.id);
+        anyUpdated = true;
+        notifyContactAdded(foundId, myName);
       }
 
       if (anyUpdated) fetchContacts();

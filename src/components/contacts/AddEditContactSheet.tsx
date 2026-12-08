@@ -6,7 +6,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { supabase } from '../../lib/supabase';
-import { toE164Nigeria, isValidPhone } from '../../utils/contactUtils';
+import { isValidPhone, getPhoneLookupFormats } from '../../utils/contactUtils';
 import type { ThemeColors } from '../../constants/Theme';
 import { Contact } from '../ContactDetailsModal';
 
@@ -48,41 +48,43 @@ export const AddEditContactSheet = React.memo(function AddEditContactSheet({
   const [form, setForm] = useState<FormData>(initialForm);
   const [phoneStatus, setPhoneStatus] = useState<'idle' | 'on_app' | 'not_on_app'>('idle');
   const [checking, setChecking] = useState(false);
+  const matchedUserIdRef = React.useRef<string | null>(null);
 
   useEffect(() => {
     if (visible) {
       setForm(initialForm);
       setPhoneStatus(editingContact ? (editingContact.is_on_app ? 'on_app' : 'not_on_app') : 'idle');
+      matchedUserIdRef.current = editingContact?.contact_user_id ?? null;
     }
   }, [visible, initialForm, editingContact]);
 
+  const lookupPhoneUserId = useCallback(async (phone: string): Promise<string | null> => {
+    const formats = getPhoneLookupFormats(phone);
+    if (formats.length === 0) return null;
+
+    const { data, error } = await supabase.rpc('lookup_users_by_phones', { p_phones: formats });
+    if (!error && Array.isArray(data) && data.length > 0 && data[0]?.user_id) {
+      return data[0].user_id as string;
+    }
+    return null;
+  }, []);
+
   const checkPhoneOnApp = useCallback(async (phone: string): Promise<'on_app' | 'not_on_app' | 'idle'> => {
-    const digits = phone.replace(/\D/g, '');
     if (!isValidPhone(phone)) {
       setPhoneStatus('idle');
+      matchedUserIdRef.current = null;
       return 'idle';
     }
     setChecking(true);
 
-    const e164 = toE164Nigeria(phone);
-    const withoutPlus = e164.replace(/^\+/, '');
-    const formats = [...new Set([e164, withoutPlus, digits])];
+    const foundUserId = await lookupPhoneUserId(phone);
+    matchedUserIdRef.current = foundUserId;
 
-    let found = false;
-    for (const fmt of formats) {
-      const { data } = await supabase
-        .from('profiles')
-        .select('id')
-        .eq('phone', fmt)
-        .maybeSingle();
-      if (data) { found = true; break; }
-    }
-
-    const status = found ? 'on_app' : 'not_on_app';
+    const status = foundUserId ? 'on_app' : 'not_on_app';
     setPhoneStatus(status);
     setChecking(false);
     return status;
-  }, []);
+  }, [lookupPhoneUserId]);
 
   useEffect(() => {
     if (!visible || editingContact) return;
@@ -119,18 +121,7 @@ export const AddEditContactSheet = React.memo(function AddEditContactSheet({
 
     let contactUserId: string | null = null;
     if (resolvedStatus === 'on_app') {
-      const e164 = toE164Nigeria(form.phone);
-      const withoutPlus = e164.replace(/^\+/, '');
-      const rawDigits = form.phone.replace(/\D/g, '');
-      const formats = [...new Set([e164, withoutPlus, rawDigits])];
-      for (const fmt of formats) {
-        const { data } = await supabase
-          .from('profiles')
-          .select('id')
-          .eq('phone', fmt)
-          .maybeSingle();
-        if (data) { contactUserId = data.id; break; }
-      }
+      contactUserId = matchedUserIdRef.current ?? (await lookupPhoneUserId(form.phone));
     }
 
     await onSave(form, resolvedStatus, contactUserId);

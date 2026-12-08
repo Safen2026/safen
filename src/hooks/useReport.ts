@@ -1,24 +1,10 @@
-import { useState } from 'react';
-import Constants, { ExecutionEnvironment } from 'expo-constants';
+import { useState, useCallback, useMemo } from 'react';
+import { Notifications } from '../lib/expoNotifications';
 import { supabase } from '../lib/supabase';
 import { notifyEmergencyContacts, broadcastCommunityReport } from '../lib/notifications';
 import { uploadToCloudinary } from '../lib/cloudinary';
 import { checkReportQuality } from '../lib/reportQuality';
 import type { BroadcastScope } from '../utils/broadcastScope';
-
-// Lazy-loaded to match useNotifications / usePushNotifications / useSafeCheckIn.
-// A static `import * as Notifications from 'expo-notifications'` throws on load
-// in Expo Go since SDK 53, which took down the whole report screen — the module
-// registers a push-token listener at import time.
-const isExpoGo = Constants.executionEnvironment === ExecutionEnvironment.StoreClient;
-
-let Notifications: typeof import('expo-notifications') | null = null;
-if (!isExpoGo) {
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    Notifications = require('expo-notifications');
-  } catch {}
-}
 
 export type ReportPayload = {
   category: string;
@@ -57,7 +43,7 @@ const GATE_MESSAGES: Record<string, string> = {
 export function useReport() {
   const [loading, setLoading] = useState(false);
 
-  const submitReport = async (payload: ReportPayload): Promise<SubmitResult> => {
+  const submitReport = useCallback(async (payload: ReportPayload): Promise<SubmitResult> => {
     setLoading(true);
 
     try {
@@ -96,13 +82,11 @@ export function useReport() {
         };
       }
 
-      // 1. Upload media to Cloudinary FIRST
-      const uploadedUrls: string[] = [];
+      // 1. Upload media to Cloudinary in parallel FIRST
+      let uploadedUrls: string[] = [];
       if (payload.media && payload.media.length > 0) {
-        for (const uri of payload.media) {
-          const url = await uploadToCloudinary(uri);
-          if (url) uploadedUrls.push(url);
-        }
+        const results = await Promise.all(payload.media.map((uri) => uploadToCloudinary(uri)));
+        uploadedUrls = results.filter((url): url is string => Boolean(url));
       }
 
       const effectiveScope: BroadcastScope = payload.broadcastScope ?? 'both';
@@ -186,7 +170,7 @@ export function useReport() {
       setLoading(false);
       return { ok: false, reason: 'error' };
     }
-  };
+  }, []);
 
-  return { loading, submitReport };
+  return useMemo(() => ({ loading, submitReport }), [loading, submitReport]);
 }

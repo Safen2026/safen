@@ -1,11 +1,14 @@
 import { customAlert } from '../utils/customAlert';
-import React, { useState } from 'react';
-import { View, Text, StyleSheet, Modal, TouchableOpacity, Linking, Image } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import React, { useState, useEffect } from 'react';
+import { View, Text, StyleSheet, Modal, TouchableOpacity, Linking, Image, ActivityIndicator } from 'react-native';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
 import type { ThemeColors } from '../constants/Theme';
 import { sendPing } from '../lib/notifications';
 import { tripEvents } from '../lib/events';
+import { supabase } from '../lib/supabase';
+import { ICECardModal } from './medical-profile/ICECardModal';
+import { EMPTY_PROFILE, type MedicalProfile } from '../types/medical';
 
 export type Contact = {
   id: string;
@@ -31,15 +34,94 @@ export const ContactDetailsModal = ({ visible, contact, onClose, onEdit, onDelet
   const { colors } = useTheme();
   const styles = React.useMemo(() => getStyles(colors), [colors]);
   const [imageViewerVisible, setImageViewerVisible] = useState(false);
+  const [iceVisible, setIceVisible] = useState(false);
+  const [iceLoading, setIceLoading] = useState(false);
+  const [iceProfile, setIceProfile] = useState<MedicalProfile>(EMPTY_PROFILE);
+
+  useEffect(() => {
+    if (!visible) {
+      setIceVisible(false);
+      setIceLoading(false);
+    }
+  }, [visible, contact?.id]);
 
   if (!contact) return null;
 
+  const canViewIceCard = Boolean(
+    contact.is_on_app &&
+    contact.contact_user_id &&
+    (!contact.status || contact.status === 'accepted')
+  );
+
+  const handleViewIceCard = async () => {
+    if (!contact.contact_user_id || iceLoading) return;
+    setIceLoading(true);
+    try {
+      const { data, error } = await supabase
+        .from('medical_profiles')
+        .select('blood_type, height_cm, weight_kg, is_organ_donor, allergies, conditions, medications, doctor_name, doctor_phone, doctor_hospital')
+        .eq('user_id', contact.contact_user_id)
+        .maybeSingle();
+
+      if (error || !data) {
+        customAlert('Unavailable', `Could not load ${contact.name}'s ICE card right now.`);
+        return;
+      }
+
+      const mapped: MedicalProfile = {
+        blood_type: data.blood_type ?? null,
+        height_cm: data.height_cm ?? null,
+        weight_kg: data.weight_kg ?? null,
+        is_organ_donor: Boolean(data.is_organ_donor),
+        allergies: Array.isArray(data.allergies) ? data.allergies : [],
+        conditions: Array.isArray(data.conditions) ? data.conditions : [],
+        medications: Array.isArray(data.medications) ? data.medications : [],
+        doctor_name: data.doctor_name ?? null,
+        doctor_phone: data.doctor_phone ?? null,
+        doctor_hospital: data.doctor_hospital ?? null,
+      };
+
+      const hasAnyData = Boolean(
+        mapped.blood_type ||
+        mapped.is_organ_donor ||
+        mapped.allergies.length > 0 ||
+        mapped.conditions.length > 0 ||
+        mapped.medications.length > 0 ||
+        mapped.doctor_name
+      );
+
+      if (!hasAnyData) {
+        customAlert('No ICE Card Yet', `${contact.name} hasn't filled out their medical ICE card yet.`);
+        return;
+      }
+
+      setIceProfile(mapped);
+      setIceVisible(true);
+    } catch {
+      customAlert('Unavailable', `Could not load ${contact.name}'s ICE card right now.`);
+    } finally {
+      setIceLoading(false);
+    }
+  };
+
+  const getSanitizedPhone = () => contact.phone.replace(/[^\d+]/g, '');
+
   const handleCall = () => {
-    Linking.openURL(`tel:${contact.phone}`);
+    const phone = getSanitizedPhone();
+    if (!phone) {
+      customAlert('Invalid number', 'This contact does not have a valid phone number.');
+      return;
+    }
+    Linking.openURL(`tel:${phone}`);
   };
 
   const handleSMS = () => {
-    Linking.openURL(`sms:${contact.phone}`);
+    const phone = getSanitizedPhone();
+    if (!phone) {
+      customAlert('Invalid number', 'This contact does not have a valid phone number.');
+      return;
+    }
+    Linking.openURL(`sms:${phone}`);
   };
 
   const handlePing = async () => {
@@ -71,7 +153,8 @@ export const ContactDetailsModal = ({ visible, contact, onClose, onEdit, onDelet
   };
 
   return (
-    <Modal visible={visible} transparent animationType="slide" statusBarTranslucent onRequestClose={onClose}>
+    <>
+    <Modal visible={visible && !iceVisible} transparent animationType="slide" statusBarTranslucent onRequestClose={onClose}>
       <TouchableOpacity style={styles.overlay} activeOpacity={1} onPress={onClose}>
         <TouchableOpacity style={styles.modalContent} activeOpacity={1}>
           
@@ -179,6 +262,29 @@ export const ContactDetailsModal = ({ visible, contact, onClose, onEdit, onDelet
             </TouchableOpacity>
           )}
 
+          {canViewIceCard && (
+            <TouchableOpacity 
+              style={styles.premiumAction} 
+              onPress={handleViewIceCard}
+              disabled={iceLoading}
+              accessibilityRole="button"
+              accessibilityLabel={`View ${contact.name}'s Medical ICE Card`}
+            >
+              <View style={[styles.premiumIconBox, { backgroundColor: '#DC262618' }]}>
+                <MaterialCommunityIcons name="shield-cross" size={22} color="#DC2626" />
+              </View>
+              <View style={styles.premiumText}>
+                <Text style={styles.premiumTitle}>Medical ICE Card</Text>
+                <Text style={styles.premiumSub}>Blood type, allergies & emergency medical info</Text>
+              </View>
+              {iceLoading ? (
+                <ActivityIndicator size="small" color={colors.primary} />
+              ) : (
+                <Ionicons name="chevron-forward" size={20} color={colors.text.secondary} />
+              )}
+            </TouchableOpacity>
+          )}
+
           {!contact.is_protector && (
             <View style={styles.manageSection}>
               <TouchableOpacity 
@@ -230,6 +336,14 @@ export const ContactDetailsModal = ({ visible, contact, onClose, onEdit, onDelet
         </TouchableOpacity>
       </Modal>
     </Modal>
+
+    <ICECardModal
+      visible={iceVisible}
+      profile={iceProfile}
+      userName={contact.name}
+      onClose={() => setIceVisible(false)}
+    />
+    </>
   );
 };
 

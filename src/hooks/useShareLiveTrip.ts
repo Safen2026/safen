@@ -1,6 +1,6 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import * as Location from 'expo-location';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { secureStorage } from '../lib/secureStorage';
 import { supabase } from '../lib/supabase';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -54,13 +54,13 @@ export function useShareLiveTrip() {
 
   // ── Restore session on mount ────────────────────────────────────────────────
   useEffect(() => {
-    AsyncStorage.getItem(STORAGE_KEY).then(raw => {
+    secureStorage.getItem(STORAGE_KEY).then(raw => {
       if (!raw) return;
       try {
         const restored: TripShareSession = JSON.parse(raw);
         // Auto-expire if already past end time
         if (restored.expiresAt && Date.now() >= restored.expiresAt) {
-          AsyncStorage.removeItem(STORAGE_KEY);
+          secureStorage.removeItem(STORAGE_KEY);
           return;
         }
         setSession(restored);
@@ -124,7 +124,7 @@ export function useShareLiveTrip() {
           setSession(prev => {
             if (!prev) return prev;
             const updated = { ...prev, currentLatitude: loc.coords.latitude, currentLongitude: loc.coords.longitude };
-            AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+            secureStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
             return updated;
           });
         }
@@ -149,9 +149,15 @@ export function useShareLiveTrip() {
     }
 
     const pushLocation = async () => {
-      const raw = await AsyncStorage.getItem(STORAGE_KEY);
+      const raw = await secureStorage.getItem(STORAGE_KEY);
       if (!raw) return;
-      const current: TripShareSession = JSON.parse(raw);
+      let current: TripShareSession;
+      try {
+        current = JSON.parse(raw);
+      } catch {
+        await secureStorage.removeItem(STORAGE_KEY).catch(() => {});
+        return;
+      }
       if (!current.notificationRowId || !current.currentLatitude || !current.currentLongitude) return;
 
       await supabase
@@ -249,7 +255,7 @@ export function useShareLiveTrip() {
         currentLongitude: lng,
       };
 
-      await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(newSession));
+      await secureStorage.setItem(STORAGE_KEY, JSON.stringify(newSession));
       setSession(newSession);
       setIsExpired(false);
     } finally {
@@ -262,9 +268,16 @@ export function useShareLiveTrip() {
   const stopSharing = useCallback(async (expired = false) => {
     setIsEnding(true);
     try {
-      const raw = await AsyncStorage.getItem(STORAGE_KEY);
+      const raw = await secureStorage.getItem(STORAGE_KEY);
       if (!raw) return;
-      const current: TripShareSession = JSON.parse(raw);
+      let current: TripShareSession;
+      try {
+        current = JSON.parse(raw);
+      } catch {
+        await secureStorage.removeItem(STORAGE_KEY).catch(() => {});
+        setSession(null);
+        return;
+      }
 
       // Cleanup listeners/timers
       locationSubRef.current?.remove();
@@ -302,7 +315,7 @@ export function useShareLiveTrip() {
         }]);
       }
 
-      await AsyncStorage.removeItem(STORAGE_KEY);
+      await secureStorage.removeItem(STORAGE_KEY);
       setSession(null);
       setRemainingStr('');
       setIsExpired(false);
@@ -313,19 +326,17 @@ export function useShareLiveTrip() {
 
   // ── Extend duration ─────────────────────────────────────────────────────────
   const extendSharing = useCallback(async (extraMinutes: number) => {
-    setSession(prev => {
-      if (!prev) return prev;
-      const newExpiry = prev.expiresAt
-        ? prev.expiresAt + extraMinutes * 60 * 1000
-        : Date.now() + extraMinutes * 60 * 1000;
-      const updated = { ...prev, expiresAt: newExpiry };
-      AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
-      return updated;
-    });
+    if (!session) return;
+    const newExpiry = session.expiresAt
+      ? session.expiresAt + extraMinutes * 60 * 1000
+      : Date.now() + extraMinutes * 60 * 1000;
+    const updated = { ...session, expiresAt: newExpiry };
+    setSession(updated);
     setIsExpired(false);
-  }, []);
+    await secureStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+  }, [session]);
 
-  return {
+  return useMemo(() => ({
     session,
     remainingStr,
     isActive: !!session,
@@ -334,5 +345,5 @@ export function useShareLiveTrip() {
     startSharing,
     stopSharing,
     extendSharing,
-  };
+  }), [session, remainingStr, isStarting, isEnding, startSharing, stopSharing, extendSharing]);
 }

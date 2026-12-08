@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback, useEffect } from 'react';
+import { useState, useRef, useCallback, useEffect, useMemo } from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
 import { Audio } from 'expo-av';
 import { CameraView, type CameraRecordingOptions } from 'expo-camera';
@@ -111,21 +111,40 @@ export function useEmergencyRecording() {
 
   // ─── Sync one Cloudinary URL into the DB row ────────────────────────────────
   const syncEvidenceToAlert = useCallback(async (alertId: string, url: string) => {
-    evidenceListRef.current = [...evidenceListRef.current, url];
-    if (isMountedRef.current) setUploadedEvidence([...evidenceListRef.current]);
+    if (!evidenceListRef.current.includes(url)) {
+      evidenceListRef.current = [...evidenceListRef.current, url];
+      if (isMountedRef.current) setUploadedEvidence([...evidenceListRef.current]);
+    }
 
     try {
-      const { error } = await supabase
-        .from('alerts')
-        .update({ media_paths: evidenceListRef.current })
-        .eq('id', alertId);
+      const { data, error } = await supabase.rpc('append_alert_media', {
+        p_alert_id: alertId,
+        p_media_url: url,
+      });
+
+      if (error && (error.code === 'PGRST202' || error.code === '42883')) {
+        // Fallback if migration has not been applied yet
+        const { error: fallbackErr } = await supabase
+          .from('alerts')
+          .update({ media_paths: evidenceListRef.current })
+          .eq('id', alertId);
+        if (fallbackErr) {
+          if (__DEV__) console.warn('[Recording] DB sync error:', fallbackErr.message);
+        }
+        return;
+      }
+
       if (error) {
-        console.warn('[Recording] DB sync error:', error.message);
+        if (__DEV__) console.warn('[Recording] DB sync error:', error.message);
       } else {
+        if (Array.isArray(data)) {
+          evidenceListRef.current = data;
+          if (isMountedRef.current) setUploadedEvidence(data);
+        }
         if (__DEV__) console.log(`[Recording] Successfully synced media to alert ${alertId}:`, url);
       }
     } catch (err) {
-      console.warn('[Recording] DB sync failed:', err);
+      if (__DEV__) console.warn('[Recording] DB sync failed:', err);
     }
   }, []);
 
@@ -455,7 +474,7 @@ export function useEmergencyRecording() {
     }
   }, [startVideoRecording]);
 
-  return {
+  return useMemo(() => ({
     isRecording,
     phase,
     durationSeconds,
@@ -465,5 +484,5 @@ export function useEmergencyRecording() {
     stopRecording,
     bindCameraRef,
     onCameraReady,
-  };
+  }), [isRecording, phase, durationSeconds, uploadedEvidence, isUploading, startRecording, stopRecording, bindCameraRef, onCameraReady]);
 }

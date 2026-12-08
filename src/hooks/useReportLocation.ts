@@ -1,4 +1,4 @@
-import { useState, useCallback, useRef } from 'react';
+import { useState, useCallback, useRef, useMemo } from 'react';
 import * as Location from 'expo-location';
 import { Region } from 'react-native-maps';
 import MapView from 'react-native-maps';
@@ -141,7 +141,7 @@ export function useReportLocation() {
     setLocationDetails('');
   }, []);
 
-  return {
+  return useMemo(() => ({
     location,
     setLocation,
     address,
@@ -155,5 +155,14 @@ export function useReportLocation() {
     handleRegionChangeComplete,
     geocodeAddress,
     clearLocation,
-  };
+  }), [
+    location,
+    address,
+    locationDetails,
+    isFullScreenMap,
+    fetchCurrentLocation,
+    handleRegionChangeComplete,
+    geocodeAddress,
+    clearLocation,
+  ]);
 }
