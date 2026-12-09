@@ -25,6 +25,14 @@ begin
     raise exception 'queued body record.id must equal the new row id, got %', queued;
   end if;
 
+  -- critical + LGA: also queues exactly one more request.
+  insert into public.news_items (headline, summary, category, severity, published_at,
+    source_name, source_url, dedup_key, lga_code)
+  values ('c', 's', 'other', 'critical', now(), 'P', 'https://p.ng/np4', 'np-4', 'LA-ikeja');
+  if (select count(*) from net.http_request_queue) <> before_n + 2 then
+    raise exception 'critical row with an LGA must queue exactly one request';
+  end if;
+
   -- info + LGA: nothing queued.
   insert into public.news_items (headline, summary, category, severity, published_at,
     source_name, source_url, dedup_key, lga_code)
@@ -35,7 +43,7 @@ begin
     source_name, source_url, dedup_key)
   values ('n', 's', 'other', 'warning', now(), 'P', 'https://p.ng/np3', 'np-3');
 
-  if (select count(*) from net.http_request_queue) <> before_n + 1 then
+  if (select count(*) from net.http_request_queue) <> before_n + 2 then
     raise exception 'info rows and LGA-less rows must not queue requests';
   end if;
 end $$;

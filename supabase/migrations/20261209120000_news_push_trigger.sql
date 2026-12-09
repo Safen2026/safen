@@ -4,6 +4,8 @@
 -- Calls the notify-news Edge Function (via pg_net) for every INSERT into
 -- public.news_items that is severe (warning/critical) and tagged to an LGA.
 -- Freshness is not checked here: notify-news owns that rule.
+-- Best-effort: any pg_net/Vault error is downgraded to a warning so the
+-- news_items insert never aborts.
 -- The webhook secret is read from Supabase Vault at runtime.
 -- ════════════════════════════════════════════════════════════════════
 
@@ -18,21 +20,25 @@ as $$
 declare
   v_secret text;
 begin
-  select decrypted_secret into v_secret
-  from vault.decrypted_secrets
-  where name = 'news_webhook_secret'
-  limit 1;
+  begin
+    select decrypted_secret into v_secret
+    from vault.decrypted_secrets
+    where name = 'news_webhook_secret'
+    limit 1;
 
-  perform net.http_post(
-    url     := 'https://ujbknxfvatvtwthxtytu.supabase.co/functions/v1/notify-news',
-    body    := jsonb_build_object(
-                 'record', jsonb_build_object('id', NEW.id)
-               ),
-    headers := jsonb_build_object(
-                 'Content-Type',     'application/json',
-                 'x-webhook-secret', coalesce(v_secret, '')
-               )
-  );
+    perform net.http_post(
+      url     := 'https://ujbknxfvatvtwthxtytu.supabase.co/functions/v1/notify-news',
+      body    := jsonb_build_object(
+                   'record', jsonb_build_object('id', NEW.id)
+                 ),
+      headers := jsonb_build_object(
+                   'Content-Type',     'application/json',
+                   'x-webhook-secret', coalesce(v_secret, '')
+                 )
+    );
+  exception when others then
+    raise warning 'trigger_notify_news failed: %', sqlerrm;
+  end;
   return NEW;
 end;
 $$;
