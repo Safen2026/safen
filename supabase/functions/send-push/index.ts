@@ -17,20 +17,11 @@
 
 import { createClient } from "npm:@supabase/supabase-js@^2";
 import { secretMatches, WEBHOOK_SECRET_HEADER } from "../_shared/auth.ts";
+import { deadTokenRecipients, type ExpoTicket, sendInBatches } from "../_shared/expoPush.ts";
 
 const SUPABASE_URL        = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_ROLE_KEY    = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const PUSH_WEBHOOK_SECRET = Deno.env.get("PUSH_WEBHOOK_SECRET");
-
-const EXPO_PUSH_URL  = "https://exp.host/--/api/v2/push/send";
-const EXPO_BATCH_SIZE = 100;
-
-interface ExpoTicket {
-  status: "ok" | "error";
-  id?: string;
-  message?: string;
-  details?: { error?: string };
-}
 
 interface WebhookPayload {
   type: "INSERT" | "UPDATE" | "DELETE";
@@ -39,37 +30,12 @@ interface WebhookPayload {
   record: { id: string } | null;
 }
 
-async function sendInBatches(messages: Record<string, unknown>[]): Promise<ExpoTicket[]> {
-  const tickets: ExpoTicket[] = [];
-  for (let i = 0; i < messages.length; i += EXPO_BATCH_SIZE) {
-    const batch = messages.slice(i, i + EXPO_BATCH_SIZE);
-    const res = await fetch(EXPO_PUSH_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "Accept": "application/json" },
-      body: JSON.stringify(batch),
-    });
-    if (!res.ok) {
-      console.error("[send-push] Expo rejected batch:", await res.text());
-      tickets.push(...batch.map(() => ({ status: "error" as const })));
-      continue;
-    }
-    const json = await res.json() as { data: ExpoTicket[] };
-    tickets.push(...(json.data ?? []));
-  }
-  return tickets;
-}
-
 async function purgeDeadTokens(
   db: ReturnType<typeof createClient>,
   recipientIds: string[],
   tickets: ExpoTicket[],
 ): Promise<void> {
-  const deadIds: string[] = [];
-  tickets.forEach((ticket, i) => {
-    if (ticket.status === "error" && ticket.details?.error === "DeviceNotRegistered") {
-      deadIds.push(recipientIds[i]);
-    }
-  });
+  const deadIds = deadTokenRecipients(recipientIds, tickets);
   if (deadIds.length === 0) return;
   const { error } = await db.from("profiles").update({ expo_push_token: null }).in("id", deadIds);
   if (error) console.error("[send-push] Failed to purge dead tokens:", error.message);
