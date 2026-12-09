@@ -1,5 +1,5 @@
 import React, { useRef } from 'react';
-import { Animated, View, Text, StyleSheet, Easing } from 'react-native';
+import { Animated, View, Text, StyleSheet, Easing, Pressable } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../context/ThemeContext';
@@ -7,7 +7,7 @@ import { useTheme } from '../context/ThemeContext';
 type IoniconsName = React.ComponentProps<typeof Ionicons>['name'];
 
 export interface TopToastRef {
-  show: (options: { title: string; subtitle?: string; icon?: IoniconsName; duration?: number }) => void;
+  show: (options: { title: string; subtitle?: string; icon?: IoniconsName; duration?: number; onPress?: () => void }) => void;
 }
 
 export const TopToast = React.memo(React.forwardRef<TopToastRef>((_, ref) => {
@@ -20,6 +20,7 @@ export const TopToast = React.memo(React.forwardRef<TopToastRef>((_, ref) => {
     subtitle?: string;
     icon?: IoniconsName;
     duration: number;
+    onPress?: () => void;
   }>({
     title: '',
     icon: 'checkmark-circle',
@@ -33,6 +34,7 @@ export const TopToast = React.memo(React.forwardRef<TopToastRef>((_, ref) => {
         subtitle: options.subtitle,
         icon: options.icon || 'checkmark-circle',
         duration: options.duration || 3500,
+        onPress: options.onPress,
       });
 
       toastAnim.setValue(-150);
@@ -59,9 +61,30 @@ export const TopToast = React.memo(React.forwardRef<TopToastRef>((_, ref) => {
   // If there's no title, don't render anything
   if (!config.title) return null;
 
+  const handlePress = () => {
+    toastAnim.stopAnimation();
+    toastAnim.setValue(-150);
+    setConfig((prev) => ({ ...prev, title: '', onPress: undefined }));
+    config.onPress?.();
+  };
+
+  const body = (
+    <>
+      <View style={[styles.toastIconBg, { backgroundColor: colors.status.safeBackground }]}>
+        <Ionicons name={config.icon ?? 'checkmark-circle'} size={22} color={colors.status.safeText} />
+      </View>
+      <View style={styles.toastTextCol}>
+        <Text style={[styles.toastTitle, { color: colors.text.primary }]}>{config.title}</Text>
+        {!!config.subtitle && (
+          <Text style={[styles.toastSub, { color: colors.text.secondary }]}>{config.subtitle}</Text>
+        )}
+      </View>
+    </>
+  );
+
   return (
     <Animated.View
-      pointerEvents="none"
+      pointerEvents={config.onPress ? 'auto' : 'none'}
       style={[
         styles.toastContainer,
         {
@@ -74,15 +97,18 @@ export const TopToast = React.memo(React.forwardRef<TopToastRef>((_, ref) => {
         },
       ]}
     >
-      <View style={[styles.toastIconBg, { backgroundColor: colors.status.safeBackground }]}>
-        <Ionicons name={config.icon ?? 'checkmark-circle'} size={22} color={colors.status.safeText} />
-      </View>
-      <View style={styles.toastTextCol}>
-        <Text style={[styles.toastTitle, { color: colors.text.primary }]}>{config.title}</Text>
-        {!!config.subtitle && (
-          <Text style={[styles.toastSub, { color: colors.text.secondary }]}>{config.subtitle}</Text>
-        )}
-      </View>
+      {config.onPress ? (
+        <Pressable
+          onPress={handlePress}
+          accessibilityRole="button"
+          accessibilityLabel={config.title}
+          style={styles.toastPressable}
+        >
+          {body}
+        </Pressable>
+      ) : (
+        body
+      )}
     </Animated.View>
   );
 }));
@@ -103,6 +129,11 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.15,
     shadowRadius: 20,
     elevation: 10,
+  },
+  toastPressable: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'flex-start',
   },
   toastIconBg: {
     width: 36,

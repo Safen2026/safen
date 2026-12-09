@@ -9,6 +9,7 @@ interface ToastOptions {
   subtitle?: string;
   icon?: React.ComponentProps<typeof Ionicons>['name'];
   duration?: number;
+  onPress?: () => void;
 }
 
 export const showToast = (options: ToastOptions) => {

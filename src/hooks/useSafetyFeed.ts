@@ -9,6 +9,7 @@ import {
   type AreaRef,
   type FeedRow,
 } from '../lib/feed';
+import { openFeed, showNewsBanner } from '../lib/showNewsBanner';
 import { supabase } from '../lib/supabase';
 
 /**
@@ -89,7 +90,8 @@ export function useSafetyFeed(limit = 20) {
     // Set before resolving the area so the pull-to-refresh spinner stays up.
     setRefreshing(true);
     await resolveArea();
-    await requestAreaNews(area.current);
+    const result = await requestAreaNews(area.current);
+    showNewsBanner(result.alerts, openFeed);
     await load('refresh');
   }, [resolveArea, load]);
 
@@ -129,8 +131,9 @@ export function useSafetyFeed(limit = 20) {
       await load('initial');
       // Cached rows are on screen; ask the server for fresh ones and reload
       // only if it actually inserted something.
-      const { inserted } = await requestAreaNews(area.current);
-      if (!cancelled && inserted > 0) await load('refresh');
+      const result = await requestAreaNews(area.current);
+      if (!cancelled) showNewsBanner(result.alerts, openFeed);
+      if (!cancelled && result.inserted > 0) await load('refresh');
     })();
 
     return () => { cancelled = true; };
