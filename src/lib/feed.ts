@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { parseAlerts, type NewsAlert } from './newsAlerts';
 
 export type FeedSeverity = 'info' | 'caution' | 'warning' | 'critical';
 
@@ -49,10 +50,17 @@ export const REQUEST_TIMEOUT_MS = 20000;
 
 /**
  * Asks the server to fetch fresh news for the area and returns how many rows it
- * inserted. Never throws: any error, malformed payload or timeout is 0, so the
- * cached feed is simply left as it is. Coordinates are deliberately not sent.
+ * inserted plus any new local alerts. Never throws: any error, malformed payload
+ * or timeout is `{ inserted: 0, alerts: [] }`, so the cached feed is simply left as it is. Coordinates are deliberately not sent.
  */
-export async function requestAreaNews(area: AreaRef): Promise<number> {
+export interface AreaNewsResult {
+  inserted: number;
+  alerts  : NewsAlert[];
+}
+
+const NO_NEWS: AreaNewsResult = { inserted: 0, alerts: [] };
+
+export async function requestAreaNews(area: AreaRef): Promise<AreaNewsResult> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const timeout = new Promise<null>((resolve) => {
@@ -67,17 +75,19 @@ export async function requestAreaNews(area: AreaRef): Promise<number> {
     const res = await Promise.race([call, timeout]);
     if (!res) {
       console.warn('[feed] fetch-area-news timed out');
-      return 0;
+      return NO_NEWS;
     }
     if (res.error) {
       console.warn('[feed] fetch-area-news failed', res.error);
-      return 0;
+      return NO_NEWS;
     }
-    const inserted = (res.data as { inserted?: unknown } | null)?.inserted;
-    return typeof inserted === 'number' && Number.isFinite(inserted) ? inserted : 0;
+    const data = res.data as { inserted?: unknown; alerts?: unknown } | null;
+    const inserted = data?.inserted;
+    if (typeof inserted !== 'number' || !Number.isFinite(inserted)) return NO_NEWS;
+    return { inserted, alerts: parseAlerts(data?.alerts) };
   } catch (e) {
     console.warn('[feed] fetch-area-news threw', e);
-    return 0;
+    return NO_NEWS;
   } finally {
     if (timer) clearTimeout(timer);
   }

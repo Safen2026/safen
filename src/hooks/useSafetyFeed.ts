@@ -129,7 +129,7 @@ export function useSafetyFeed(limit = 20) {
       await load('initial');
       // Cached rows are on screen; ask the server for fresh ones and reload
       // only if it actually inserted something.
-      const inserted = await requestAreaNews(area.current);
+      const { inserted } = await requestAreaNews(area.current);
       if (!cancelled && inserted > 0) await load('refresh');
     })();
 

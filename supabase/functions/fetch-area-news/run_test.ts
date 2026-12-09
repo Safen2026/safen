@@ -68,7 +68,13 @@ function fake(over: Partial<RunDeps> = {}, claimResult = true): Fake {
     },
     upsertItems: (rows) => {
       f.upserts.push(rows);
-      return Promise.resolve(rows.length);
+      return Promise.resolve(rows.map((r, i) => ({
+        id: `id-${i}`,
+        headline: r.headline,
+        severity: r.severity,
+        lga_code: r.lga_code,
+        published_at: r.published_at,
+      })));
     },
     markOutletSuccess: (id) => {
       f.successes.push(id);
@@ -119,7 +125,7 @@ Deno.test("unclaimed keys are not fetched", async () => {
   const f = fake({ listOutlets: () => Promise.resolve([outlet]) }, false);
   const res = await runAreaFetch({ stateCode: "LA", lgaCode: "LA-ikeja" }, f.deps);
   assertEquals(f.fetched.length, 0);
-  assertEquals(res, { inserted: 0, ran: [] });
+  assertEquals(res, { inserted: 0, ran: [], alerts: [] });
 });
 
 Deno.test("google failure does not fail the run", async () => {
@@ -238,6 +244,50 @@ Deno.test("listRecentItems failing still upserts the batch", async () => {
   assertEquals(f.upserts.length, 1);
   assertEquals(f.upserts[0].map((r) => r.headline), [LGA_TITLE]);
   assertEquals(res.inserted, 1);
+});
+
+const ins = (id: string, lga: string | null, published_at: string, severity = "critical") => ({
+  id,
+  headline: `Headline ${id}`,
+  severity,
+  lga_code: lga,
+  published_at,
+});
+
+Deno.test("alerts only for requester lga", async () => {
+  const f = fake({
+    upsertItems: () =>
+      Promise.resolve([
+        ins("a", "LA-surulere", "2026-11-30T11:00:00Z"),
+        ins("b", "LA-ikeja", "2026-11-30T10:00:00Z"),
+        ins("c", "LA-ikeja", "2026-11-30T11:30:00Z", "warning"),
+        ins("d", "LA-ikeja", "2026-11-30T11:45:00Z", "info"),
+      ]),
+  });
+  const res = await runAreaFetch({ stateCode: "LA", lgaCode: "LA-ikeja" }, f.deps);
+  assertEquals(res.inserted, 4);
+  assertEquals(res.alerts, [
+    { id: "c", headline: "Headline c", severity: "warning" },
+    { id: "b", headline: "Headline b", severity: "critical" },
+  ]);
+});
+
+Deno.test("stale insert is not an alert", async () => {
+  const f = fake({
+    upsertItems: () => Promise.resolve([ins("old", "LA-ikeja", "2026-11-30T05:59:00Z")]),
+  });
+  const res = await runAreaFetch({ stateCode: "LA", lgaCode: "LA-ikeja" }, f.deps);
+  assertEquals(res.inserted, 1);
+  assertEquals(res.alerts, []);
+});
+
+Deno.test("no lga requester gets no alerts", async () => {
+  const f = fake({
+    upsertItems: () => Promise.resolve([ins("a", "LA-ikeja", "2026-11-30T11:00:00Z")]),
+  });
+  const res = await runAreaFetch({ stateCode: "LA" }, f.deps);
+  assertEquals(res.inserted, 1);
+  assertEquals(res.alerts, []);
 });
 
 Deno.test("cachedLoader reuses the same object within the TTL and reloads after", async () => {

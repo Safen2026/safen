@@ -18,6 +18,7 @@ import {
   type AreaRef,
 } from '../../src/lib/feed';
 
+const NONE = { inserted: 0, alerts: [] };
 const AREA: AreaRef = { stateCode: 'LA', lgaCode: 'LA-ikeja', lat: 6.6, lng: 3.35 };
 
 beforeEach(() => {
@@ -41,22 +42,39 @@ describe('requestAreaNews', () => {
 
   it('returns inserted count', async () => {
     mockInvoke.mockResolvedValue({ data: { inserted: 3 }, error: null });
-    await expect(requestAreaNews(AREA)).resolves.toBe(3);
+    await expect(requestAreaNews(AREA)).resolves.toEqual({ inserted: 3, alerts: [] });
+  });
+
+  it('returns parsed alerts', async () => {
+    mockInvoke.mockResolvedValue({
+      data: {
+        inserted: 2,
+        alerts: [
+          { id: 'a', headline: 'H', severity: 'critical' },
+          { id: 'b', headline: 'bad', severity: 'info' },
+        ],
+      },
+      error: null,
+    });
+    await expect(requestAreaNews(AREA)).resolves.toEqual({
+      inserted: 2,
+      alerts: [{ id: 'a', headline: 'H', severity: 'critical' }],
+    });
   });
 
   it('returns 0 on error', async () => {
     mockInvoke.mockResolvedValue({ data: null, error: new Error('boom') });
-    await expect(requestAreaNews(AREA)).resolves.toBe(0);
+    await expect(requestAreaNews(AREA)).resolves.toEqual(NONE);
   });
 
   it('returns 0 when invoke rejects', async () => {
     mockInvoke.mockRejectedValue(new Error('network'));
-    await expect(requestAreaNews(AREA)).resolves.toBe(0);
+    await expect(requestAreaNews(AREA)).resolves.toEqual(NONE);
   });
 
   it('returns 0 on malformed payload', async () => {
     mockInvoke.mockResolvedValue({ data: { inserted: 'many' }, error: null });
-    await expect(requestAreaNews(AREA)).resolves.toBe(0);
+    await expect(requestAreaNews(AREA)).resolves.toEqual(NONE);
   });
 
   it('returns 0 after timeout', async () => {
@@ -64,13 +82,13 @@ describe('requestAreaNews', () => {
     mockInvoke.mockReturnValue(new Promise(() => {}));
     const p = requestAreaNews(AREA);
     await jest.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS);
-    await expect(p).resolves.toBe(0);
+    await expect(p).resolves.toEqual(NONE);
   });
 
   it('clears the timeout timer once invoke settles', async () => {
     jest.useFakeTimers();
     mockInvoke.mockResolvedValue({ data: { inserted: 2 }, error: null });
-    await expect(requestAreaNews(AREA)).resolves.toBe(2);
+    await expect(requestAreaNews(AREA)).resolves.toEqual({ inserted: 2, alerts: [] });
     expect(jest.getTimerCount()).toBe(0);
   });
 });

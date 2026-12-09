@@ -1,4 +1,5 @@
 import { type GazetteerTables, placeStopWords } from "../_shared/gazetteer.ts";
+import { isPushworthy } from "../_shared/newsAlert.ts";
 import { parseFeed } from "../_shared/rss.ts";
 import { isSameStory, type StoryKey } from "../_shared/similar.ts";
 import {
@@ -42,6 +43,14 @@ export interface OutletRow {
   consecutive_failures: number;
 }
 
+export interface InsertedItem {
+  id: string;
+  headline: string;
+  severity: string;
+  lga_code: string | null;
+  published_at: string;
+}
+
 export interface RunDeps {
   loadGazetteer(): Promise<GazetteerTables>;
   claim(key: string, ttlSeconds: number): Promise<boolean>;
@@ -60,7 +69,7 @@ export interface RunDeps {
       category: string;
     }[]
   >;
-  upsertItems(rows: NewsItemInsert[]): Promise<number>;
+  upsertItems(rows: NewsItemInsert[]): Promise<InsertedItem[]>;
   markOutletSuccess(id: string): Promise<void>;
   markOutletFailure(id: string, err: string, failuresSoFar: number): Promise<void>;
   now(): Date;
@@ -69,6 +78,8 @@ export interface RunDeps {
 export interface RunResult {
   inserted: number;
   ran: string[];
+  /** Newly inserted pushworthy stories in the requester's LGA, newest first. */
+  alerts: { id: string; headline: string; severity: string }[];
 }
 
 async function buildAll(
@@ -228,6 +239,13 @@ export async function runAreaFetch(
   }
 
   const rows = await dropNearDuplicates([...byKey.values()], deps, tables);
-  const inserted = rows.length ? await deps.upsertItems(rows) : 0;
-  return { inserted, ran };
+  const insertedRows = rows.length ? await deps.upsertItems(rows) : [];
+  const now = deps.now();
+  const alerts = lga
+    ? insertedRows
+      .filter((r) => r.lga_code === lga.code && isPushworthy(r, now))
+      .sort((a, b) => Date.parse(b.published_at) - Date.parse(a.published_at))
+      .map(({ id, headline, severity }) => ({ id, headline, severity }))
+    : [];
+  return { inserted: insertedRows.length, ran, alerts };
 }
