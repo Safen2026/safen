@@ -129,3 +129,12 @@ Deno.test("dead tokens are cleared", async () => {
   assertEquals(res, { status: "sent", sent: 1 });
   assertEquals(calls.cleared, [["C"]]);
 });
+
+Deno.test("a claim that throws skips only that recipient", async () => {
+  const { deps, calls } = makeDeps({
+    listRecipients: () => Promise.resolve([rec("A"), rec("B"), rec("C")]),
+    claim: (u) => (u === "B" ? Promise.reject(new Error("rpc down")) : Promise.resolve(true)),
+  });
+  assertEquals(await runNotify("n1", deps), { status: "sent", sent: 2 });
+  assertEquals(calls.sent[0].map((m) => m.to), [tok("A"), tok("C")]);
+});

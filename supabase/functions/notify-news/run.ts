@@ -41,7 +41,14 @@ export async function runNotify(
     if (r.push_enabled === false) continue;
     if (!r.expo_push_token?.startsWith("ExponentPushToken")) continue;
     // Claim enforces the per-user daily cap; a refusal skips only this recipient.
-    if (!(await deps.claim(r.id, item.id))) continue;
+    // A thrown claim (e.g. a transient RPC error) skips this recipient, not the run.
+    let claimed = false;
+    try {
+      claimed = await deps.claim(r.id, item.id);
+    } catch (e) {
+      console.error(`notify-news: claim failed for ${r.id}`, e);
+    }
+    if (!claimed) continue;
     queuedIds.push(r.id);
     messages.push({
       to: r.expo_push_token,

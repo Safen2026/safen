@@ -48,9 +48,18 @@ describe('newsAlertFromPush', () => {
   it('builds a warning alert from a valid push', () => {
     expect(newsAlertFromPush({ type: 'news_alert', newsId: 'n1' }, null)).toEqual({
       id: 'n1',
-      headline: '',
+      headline: 'New safety alert near you',
       severity: 'warning',
     });
+  });
+
+  it('falls back to the default headline for an empty title', () => {
+    expect(newsAlertFromPush({ type: 'news_alert', newsId: 'n1' }, '')?.headline).toBe(
+      'New safety alert near you',
+    );
+    expect(newsAlertFromPush({ type: 'news_alert', newsId: 'n1' }, 'Real title')?.headline).toBe(
+      'Real title',
+    );
   });
 });
 

@@ -5,7 +5,7 @@ import { openFeed, showNewsBanner } from './showNewsBanner';
 export function newsAlertFromPush(data: unknown, title: string | null): NewsAlert | null {
   const d = data as { type?: unknown; newsId?: unknown } | null | undefined;
   if (!d || d.type !== 'news_alert' || typeof d.newsId !== 'string') return null;
-  return { id: d.newsId, headline: title ?? '', severity: 'warning' };
+  return { id: d.newsId, headline: title || 'New safety alert near you', severity: 'warning' };
 }
 
 /**

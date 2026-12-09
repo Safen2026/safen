@@ -34,7 +34,8 @@ begin
       headers := jsonb_build_object(
                    'Content-Type',     'application/json',
                    'x-webhook-secret', coalesce(v_secret, '')
-                 )
+                 ),
+      timeout_milliseconds := 60000
     );
   exception when others then
     raise warning 'trigger_notify_news failed: %', sqlerrm;
