@@ -3,7 +3,7 @@ import { showToast } from '../utils/toast';
 import { bannerContent, markSeen, type NewsAlert } from './newsAlerts';
 
 /** Opens the feed screen. Imperative so it also works outside React. */
-export const openFeed = () => router.push('/feed');
+export const openFeed = () => router.navigate('/feed');
 
 /**
  * Pops a tappable banner for alerts not shown before. Returns whether one was shown.

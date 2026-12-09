@@ -1,4 +1,4 @@
-jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
+jest.mock('expo-router', () => ({ router: { push: jest.fn(), navigate: jest.fn() } }));
 jest.mock('../../src/utils/toast', () => ({ showToast: jest.fn() }));
 
 import { router } from 'expo-router';
@@ -45,6 +45,6 @@ describe('showNewsBanner', () => {
 describe('openFeed', () => {
   it('pushes the feed route', () => {
     openFeed();
-    expect(router.push).toHaveBeenCalledWith('/feed');
+    expect(router.navigate).toHaveBeenCalledWith('/feed');
   });
 });

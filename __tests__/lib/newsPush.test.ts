@@ -1,13 +1,20 @@
-jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
+jest.mock('expo-router', () => ({ router: { push: jest.fn(), navigate: jest.fn() } }));
 jest.mock('../../src/utils/toast', () => ({ showToast: jest.fn() }));
 
 import { showToast } from '../../src/utils/toast';
 import { markSeen, resetSeenForTests } from '../../src/lib/newsAlerts';
-import { foregroundBehaviour, newsAlertFromPush } from '../../src/lib/newsPush';
+import { router } from 'expo-router';
+import {
+  foregroundBehaviour,
+  handleNewsPushTap,
+  newsAlertFromPush,
+  resetHandledTapsForTests,
+} from '../../src/lib/newsPush';
 
 beforeEach(() => {
   jest.clearAllMocks();
   resetSeenForTests();
+  resetHandledTapsForTests();
 });
 
 describe('foregroundBehaviour', () => {
@@ -44,5 +51,32 @@ describe('newsAlertFromPush', () => {
       headline: '',
       severity: 'warning',
     });
+  });
+});
+
+describe('handleNewsPushTap', () => {
+  const news = { type: 'news_alert', newsId: 'n1' };
+
+  it('marks the story seen and opens the feed', () => {
+    handleNewsPushTap(news, 'req-1');
+    expect(router.navigate).toHaveBeenCalledWith('/feed');
+    expect(markSeen('n1')).toBe(false);
+  });
+
+  it('ignores non-news pushes', () => {
+    handleNewsPushTap({ type: 'sos' }, 'req-2');
+    expect(router.navigate).not.toHaveBeenCalled();
+  });
+
+  it('handles a repeated identifier once', () => {
+    handleNewsPushTap(news, 'req-1');
+    handleNewsPushTap(news, 'req-1');
+    expect(router.navigate).toHaveBeenCalledTimes(1);
+  });
+
+  it('handles distinct identifiers separately', () => {
+    handleNewsPushTap(news, 'req-1');
+    handleNewsPushTap(news, 'req-2');
+    expect(router.navigate).toHaveBeenCalledTimes(2);
   });
 });

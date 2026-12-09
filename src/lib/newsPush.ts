@@ -19,8 +19,18 @@ export function foregroundBehaviour(data: unknown, title: string | null): { show
   return { showOsBanner: false };
 }
 
-/** Tap on a push (warm or cold start): news pushes open the feed. */
-export function handleNewsPushTap(data: unknown): void {
+// getLastNotificationResponseAsync returns the same response for the life of
+// the process, so remember which taps were already acted on.
+const handledTaps = new Set<string>();
+
+export function resetHandledTapsForTests(): void {
+  handledTaps.clear();
+}
+
+/** Tap on a push (warm or cold start): news pushes open the feed, once per notification. */
+export function handleNewsPushTap(data: unknown, identifier: string): void {
+  if (handledTaps.has(identifier)) return;
+  handledTaps.add(identifier);
   const alert = newsAlertFromPush(data, null);
   if (!alert) return;
   markSeen(alert.id);

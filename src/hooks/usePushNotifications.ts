@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { AppState, Platform } from 'react-native';
 import * as Device from 'expo-device';
 import Constants from 'expo-constants';
-import { router } from 'expo-router';
+import { router, useRootNavigationState } from 'expo-router';
 import { supabase } from '../lib/supabase';
 import { Notifications, isExpoGo } from '../lib/expoNotifications';
 import { foregroundBehaviour, handleNewsPushTap } from '../lib/newsPush';
@@ -46,6 +46,8 @@ function handleNotificationRoute(data: Record<string, unknown> | undefined) {
 // Registers this device for push, creates separate emergency vs. updates
 // Android channels, re-syncs when permissions are granted, and routes notification taps.
 export function usePushNotifications(userId: string | null | undefined) {
+  const navReady = !!useRootNavigationState()?.key;
+
   useEffect(() => {
     if (!userId) return;
     registerForPushNotifications(userId);
@@ -63,21 +65,23 @@ export function usePushNotifications(userId: string | null | undefined) {
     };
   }, [userId]);
 
-  // News pushes open the feed. Other pushes are routed by the effect below.
+  // News pushes open the feed; other pushes are routed by the effect below.
+  // Tap handling does not depend on the session, but needs the navigator
+  // mounted so router.navigate('/feed') is not lost on a cold start.
   useEffect(() => {
-    if (!userId || isExpoGo || !Notifications) return;
+    if (!navReady || isExpoGo || !Notifications) return;
+    const open = (r: { notification: { request: { identifier: string; content: { data: unknown } } } }) =>
+      handleNewsPushTap(r.notification.request.content.data, r.notification.request.identifier);
     // Tap on a push while the app is running or backgrounded.
-    const sub = Notifications.addNotificationResponseReceivedListener((r) =>
-      handleNewsPushTap(r.notification.request.content.data),
-    );
+    const sub = Notifications.addNotificationResponseReceivedListener(open);
     // Cold start: the app was launched by tapping a push.
     Notifications.getLastNotificationResponseAsync()
       .then((r) => {
-        if (r) handleNewsPushTap(r.notification.request.content.data);
+        if (r) open(r);
       })
       .catch(() => {});
     return () => sub.remove();
-  }, [userId]);
+  }, [navReady]);
 
   useEffect(() => {
     if (isExpoGo || !Notifications) return;
