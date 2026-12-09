@@ -5,6 +5,7 @@ import Constants from 'expo-constants';
 import { router } from 'expo-router';
 import { supabase } from '../lib/supabase';
 import { Notifications, isExpoGo } from '../lib/expoNotifications';
+import { foregroundBehaviour, handleNewsPushTap } from '../lib/newsPush';
 
 /** High-priority channel reserved strictly for SOS, check-in, and emergency alerts. */
 export const EMERGENCY_CHANNEL_ID = 'default';
@@ -17,13 +18,19 @@ export const SAFETY_UPDATES_CHANNEL_ID = 'safety_updates';
 // the app is in the foreground.
 if (!isExpoGo && Notifications) {
   Notifications.setNotificationHandler({
-    handleNotification: async () => ({
-      shouldShowAlert: true,
-      shouldPlaySound: true,
-      shouldSetBadge: false,
-      shouldShowBanner: true,
-      shouldShowList: true,
-    }),
+    handleNotification: async (n) => {
+      const { showOsBanner } = foregroundBehaviour(
+        n.request.content.data,
+        n.request.content.title,
+      );
+      return {
+        shouldShowAlert: showOsBanner,
+        shouldPlaySound: showOsBanner,
+        shouldSetBadge: false,
+        shouldShowBanner: showOsBanner,
+        shouldShowList: true,
+      };
+    },
   });
 }
 
@@ -54,6 +61,22 @@ export function usePushNotifications(userId: string | null | undefined) {
     return () => {
       sub.remove();
     };
+  }, [userId]);
+
+  // News pushes open the feed. Other pushes are routed by the effect below.
+  useEffect(() => {
+    if (!userId || isExpoGo || !Notifications) return;
+    // Tap on a push while the app is running or backgrounded.
+    const sub = Notifications.addNotificationResponseReceivedListener((r) =>
+      handleNewsPushTap(r.notification.request.content.data),
+    );
+    // Cold start: the app was launched by tapping a push.
+    Notifications.getLastNotificationResponseAsync()
+      .then((r) => {
+        if (r) handleNewsPushTap(r.notification.request.content.data);
+      })
+      .catch(() => {});
+    return () => sub.remove();
   }, [userId]);
 
   useEffect(() => {
@@ -121,6 +144,13 @@ export async function registerForPushNotifications(userId: string) {
         sound: 'default',
       });
       updatesChannelReady = true;
+
+      // News pushes use their own channel so muting news never mutes SOS.
+      await Notifications.setNotificationChannelAsync('news', {
+        name: 'Safety news',
+        importance: Notifications.AndroidImportance.HIGH,
+        sound: 'default',
+      });
     }
 
     if (!Device.isDevice) {
