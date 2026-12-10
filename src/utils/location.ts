@@ -31,6 +31,10 @@ function isGenericRoadPlaceholder(value: string): boolean {
   return GENERIC_PLACEHOLDERS.has(value.trim().toLowerCase());
 }
 
+function isBareNumber(value: string): boolean {
+  return /^\d+[A-Za-z]?$/.test(value.trim());
+}
+
 /**
  * Formats coordinates as a concise, human-readable fallback when no map street or
  * area name exists yet (e.g., newly developed neighborhoods or offline geocoding).
@@ -58,7 +62,7 @@ function extractFormattedAddressParts(place: Location.LocationGeocodedAddress): 
       if (!part) return false;
       const lower = part.toLowerCase();
       if (lower === 'nigeria' || (countryLower && lower === countryLower)) return false;
-      if (isPlusCode(part) || isGenericRoadPlaceholder(part)) return false;
+      if (isPlusCode(part) || isGenericRoadPlaceholder(part) || isBareNumber(part)) return false;
       return true;
     });
 }
@@ -161,7 +165,9 @@ export function formatAddress(
 
   const rawName = cleanPart(place.name);
   const usableName =
-    rawName && !isPlusCode(rawName) && !isGenericRoadPlaceholder(rawName) ? rawName : null;
+    rawName && !isPlusCode(rawName) && !isGenericRoadPlaceholder(rawName) && !isBareNumber(rawName)
+      ? rawName
+      : null;
 
   const district = cleanPart(place.district);
   const city = cleanPart(place.city);
@@ -317,4 +323,72 @@ export function getDistanceMeters(
   const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 
   return R * c;
+}
+
+/**
+ * Samples GPS fixes briefly using BestForNavigation and returns the most accurate
+ * fix (lowest `coords.accuracy`), resolving early once `desiredAccuracyMeters` is met.
+ * Prevents bouncing to coarse cell-tower/Wi-Fi fixes (~100-500m off) when GPS is warming up.
+ */
+export async function getAccurateCurrentPosition(options?: {
+  timeoutMs?: number;
+  desiredAccuracyMeters?: number;
+}): Promise<Location.LocationObject> {
+  const timeoutMs = options?.timeoutMs ?? 6000;
+  const desiredAccuracy = options?.desiredAccuracyMeters ?? 25;
+
+  return new Promise<Location.LocationObject>((resolve, reject) => {
+    let bestFix: Location.LocationObject | null = null;
+    let settled = false;
+    let subscription: Location.LocationSubscription | null = null;
+
+    const finish = (fix: Location.LocationObject | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      subscription?.remove();
+      subscription = null;
+      if (fix) {
+        resolve(fix);
+        return;
+      }
+      Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced })
+        .then(resolve)
+        .catch(reject);
+    };
+
+    const timer = setTimeout(() => finish(bestFix), timeoutMs);
+
+    Location.watchPositionAsync(
+      {
+        accuracy: Location.Accuracy.BestForNavigation,
+        timeInterval: 500,
+        distanceInterval: 0,
+      },
+      (loc) => {
+        const acc = loc.coords.accuracy ?? Number.POSITIVE_INFINITY;
+        const bestAcc = bestFix?.coords.accuracy ?? Number.POSITIVE_INFINITY;
+        if (!bestFix || acc < bestAcc) {
+          bestFix = loc;
+        }
+        if (acc <= desiredAccuracy) {
+          finish(bestFix);
+        }
+      },
+    )
+      .then((sub) => {
+        if (settled) {
+          sub.remove();
+        } else {
+          subscription = sub;
+        }
+      })
+      .catch(() => {
+        if (!settled) {
+          Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High })
+            .then((loc) => finish(loc))
+            .catch(() => finish(bestFix));
+        }
+      });
+  });
 }

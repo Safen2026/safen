@@ -2,7 +2,7 @@ import { useState, useCallback, useRef, useMemo } from 'react';
 import * as Location from 'expo-location';
 import { Region } from 'react-native-maps';
 import MapView from 'react-native-maps';
-import { formatCoordinateLabel, resolveAddressFromGeocode } from '../utils/location';
+import { formatCoordinateLabel, getAccurateCurrentPosition, resolveAddressFromGeocode } from '../utils/location';
 
 export function useReportLocation() {
   const [location, setLocation] = useState<Location.LocationObject | null>(null);
@@ -10,6 +10,7 @@ export function useReportLocation() {
   const [locationDetails, setLocationDetails] = useState('');
   const [isFullScreenMap, setIsFullScreenMap] = useState(false);
   const mapRef = useRef<MapView>(null);
+  const skipNextRegionGeocodeRef = useRef(false);
 
   const fetchCurrentLocation = useCallback(async () => {
     try {
@@ -19,14 +20,11 @@ export function useReportLocation() {
         setAddress('Location permission denied');
         return;
       }
-      
-      const highPromise = Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High }).catch(() => null);
-      const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), 7000));
-      let loc =
-        (await Promise.race([highPromise, timeoutPromise])) ??
-        (await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }));
+
+      const loc = await getAccurateCurrentPosition({ timeoutMs: 6000, desiredAccuracyMeters: 25 });
       setLocation(loc);
-      
+
+      skipNextRegionGeocodeRef.current = true;
       mapRef.current?.animateToRegion({
         latitude: loc.coords.latitude,
         longitude: loc.coords.longitude,
@@ -46,6 +44,10 @@ export function useReportLocation() {
   }, []);
 
   const handleRegionChangeComplete = useCallback(async (region: Region) => {
+    if (skipNextRegionGeocodeRef.current) {
+      skipNextRegionGeocodeRef.current = false;
+      return;
+    }
     try {
       setLocation(prev => prev ? {
         ...prev,

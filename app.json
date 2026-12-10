@@ -8,12 +8,7 @@
       "policy": "appVersion"
     },
     "updates": {
-      "url": "https://u.expo.dev/91afa9ad-f350-4ac7-b9f9-255bc59225c7",
-      "codeSigningCertificate": "./certs/certificate.pem",
-      "codeSigningMetadata": {
-        "keyid": "main",
-        "alg": "rsa-v1_5-sha256"
-      }
+      "url": "https://u.expo.dev/91afa9ad-f350-4ac7-b9f9-255bc59225c7"
     },
     "orientation": "portrait",
     "platforms": [
