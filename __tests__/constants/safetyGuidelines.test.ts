@@ -114,4 +114,12 @@ describe('GUIDELINES data contract', () => {
     // Color is a hex string; red for SOS
     expect(sos!.color.toLowerCase()).toMatch(/#e0|#ff|#b9|#dc/i);
   });
+
+  it('describes the real SOS gesture and report types', () => {
+    const all = GUIDELINES.flatMap((g: Guideline) => g.points).join(' ');
+    expect(all).not.toMatch(/press and hold|hold-to-trigger|short press/i);
+    expect(all).toMatch(/swipe/i);
+    expect(all).not.toMatch(/Traffic/);
+    expect(all).toMatch(/Medical, Fire, Security, Missing Person/);
+  });
 });
