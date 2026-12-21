@@ -147,7 +147,7 @@ Deno.test("output carries no coordinates or raw columns", () => {
     ]);
   }
   assertEquals(Object.keys(r).sort(), [
-    "areaKnown", "local", "national", "newsAreaUpdatedAt", "positionUpdatedAt",
+    "areaKnown", "local", "national", "nearbySearched", "newsAreaUpdatedAt", "positionUpdatedAt",
   ]);
 });
 
@@ -237,6 +237,21 @@ Deno.test("loadUpdates runs the exact filters of each news query and the communi
     p_lat: 6.52, p_lng: 3.37, p_limit: 10, p_before: null,
   }]);
   assertEquals(calls.some((c) => c.rpc?.[0] === "get_area_feed"), false);
+});
+
+Deno.test("nearbySearched is true exactly when the community query ran", async () => {
+  const cases: [Opts, boolean][] = [
+    [{ profile: PROFILE, presence: PRESENCE() }, true], // searched and empty is still searched
+    [{ presence: PRESENCE() }, true],
+    [{ profile: PROFILE }, false], // the area is known, but there is no position
+    [{ profile: PROFILE, presence: PRESENCE(ago(DAY + 1000)) }, false],
+    [{}, false],
+  ];
+  for (const [opts, expected] of cases) {
+    const { client, calls } = fakeClient(opts);
+    assertEquals((await loadUpdates(client, "user-1", NOW)).nearbySearched, expected);
+    assertEquals(calls.some((c) => c.rpc), expected);
+  }
 });
 
 Deno.test("loadUpdates merges, maps and de-duplicates rows from all queries", async () => {

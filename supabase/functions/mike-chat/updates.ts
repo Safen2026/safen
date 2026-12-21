@@ -42,6 +42,8 @@ export interface UpdatesResult {
   local: UpdateItem[];
   national: UpdateItem[];
   areaKnown: boolean;
+  /** False when there was no recent position, so nearby community reports were never looked for. */
+  nearbySearched: boolean;
   newsAreaUpdatedAt: string | null;
   positionUpdatedAt: string | null;
 }
@@ -107,11 +109,13 @@ export function shapeUpdates(rows: UpdateRow[], area: AreaInfo, now: Date): Upda
     (scope === "national" ? national : local).push({ item, at, rank: scope === "state" ? 1 : 0 });
   }
 
+  const nearbySearched = hasFreshPosition(area, now); // the same test loadUpdates uses to run that query
   const byRank = (a: Ranked, b: Ranked) => a.rank - b.rank || b.at - a.at;
   return {
     local: local.sort(byRank).slice(0, MAX_LOCAL).map((x) => x.item),
     national: national.sort(byRank).slice(0, MAX_NATIONAL).map((x) => x.item),
-    areaKnown: area.stateCode !== null || hasFreshPosition(area, now),
+    areaKnown: area.stateCode !== null || nearbySearched,
+    nearbySearched,
     newsAreaUpdatedAt: area.areaUpdatedAt,
     positionUpdatedAt: area.positionUpdatedAt,
   };

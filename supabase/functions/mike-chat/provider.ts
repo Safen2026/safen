@@ -25,7 +25,7 @@ export async function askModel(
   opts: { model: string; signal: AbortSignal; client: Pick<Anthropic, "beta"> },
 ): Promise<ProviderResult> {
   const { model, signal, client } = opts;
-  let usage = { input: 0, output: 0 };
+  const usage = { input: 0, output: 0 };
   const failed = (error: ProviderResult["error"]): ProviderResult => ({ ok: false, raw: "", error, usage });
 
   try {
@@ -41,16 +41,20 @@ export async function askModel(
         : {}),
     }, { signal, maxRetries: 0 }); // a retry could exceed the time budget
 
-    // input_tokens leaves out cached tokens, so tokens written to and read from the
-    // cache are added: `input` is the whole prompt, not what it cost.
-    const u = res.usage;
-    usage = {
-      input: u.input_tokens + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0),
-      output: u.output_tokens,
-    };
+    // When Opus declines and another model answers, the top-level counts cover only the
+    // answer, while `iterations` lists every attempt. input_tokens leaves out cached
+    // tokens, so those written to and read from the cache are added: `input` is the
+    // whole prompt, not what it cost.
+    const attempts = res.usage.iterations?.length ? res.usage.iterations : [res.usage];
+    for (const a of attempts) {
+      usage.input += a.input_tokens + (a.cache_creation_input_tokens ?? 0) + (a.cache_read_input_tokens ?? 0);
+      usage.output += a.output_tokens;
+    }
 
     if (res.stop_reason === "refusal") return failed("refused");
-    if (res.stop_reason === "max_tokens") return failed("truncated");
+    if (res.stop_reason === "max_tokens" || res.stop_reason === "model_context_window_exceeded") {
+      return failed("truncated");
+    }
 
     // Thinking and fallback blocks can appear beside the text.
     let raw = "";

@@ -86,8 +86,21 @@ Deno.test("missing cache counts are treated as zero", async () => {
   assertEquals(result.usage, { input: 10, output: 5 });
 });
 
+Deno.test("every attempt is counted when the API lists them, so a declined first one is not lost", async () => {
+  const entry = (type: string, input_tokens: number, output_tokens: number) => ({
+    type, input_tokens, output_tokens, cache_read_input_tokens: 100, cache_creation_input_tokens: 1,
+  });
+  const top = { input_tokens: 20, output_tokens: 7, cache_read_input_tokens: 100, cache_creation_input_tokens: 1 };
+  const usageFor = async (iterations: unknown) =>
+    (await ask(() => response({ usage: { ...top, iterations } }))).result.usage;
+  assertEquals(await usageFor([entry("message", 10, 3), entry("fallback_message", 20, 7)]), { input: 232, output: 10 });
+  for (const none of [[], null, undefined]) assertEquals(await usageFor(none), { input: 121, output: 7 });
+});
+
 Deno.test("refusal and max_tokens are checked before the content is read", async () => {
-  for (const [stop_reason, error] of [["refusal", "refused"], ["max_tokens", "truncated"]]) {
+  for (const [stop_reason, error] of [
+    ["refusal", "refused"], ["max_tokens", "truncated"], ["model_context_window_exceeded", "truncated"],
+  ]) {
     const { result } = await ask(() => {
       const r = response({ stop_reason });
       Object.defineProperty(r, "content", { get: () => { throw new Error("content was read"); } });
