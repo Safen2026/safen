@@ -87,7 +87,7 @@ function chatDeps(cfg: DbConfig, service: SupabaseClient, userDb: SupabaseClient
       if (error || !row) { log("claim_failed"); throw new Error("claim"); }
       return { allowed: row.allowed === true, remaining: Number(row.remaining ?? 0), usageId: row.usage_id ?? null };
     },
-    async ask(messages, signal): Promise<ProviderResult> {
+    async ask(messages, signal, onCallStarted): Promise<ProviderResult> {
       const fail = (code: string): ProviderResult => {
         log(code);
         return { ok: false, raw: "", error: "http", usage: { input: 0, output: 0 } };
@@ -96,6 +96,8 @@ function chatDeps(cfg: DbConfig, service: SupabaseClient, userDb: SupabaseClient
       model ??= readModel(service);
       const name = await untilAborted(model, signal); // a slow setting read ends at the deadline
       if (name === null) return fail(signal.aborted ? "model_timeout" : "no_model");
+      if (signal.aborted) return fail("model_timeout"); // nothing was sent, so nothing was spent
+      onCallStarted?.();
       const result = await askModel(buildSystemPrompt(), messages, {
         model: name, signal,
         client: new Anthropic({ apiKey: cfg.anthropicKey, ...(cfg.fetch ? { fetch: cfg.fetch } : {}) }),

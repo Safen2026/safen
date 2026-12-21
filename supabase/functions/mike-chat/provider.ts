@@ -72,5 +72,9 @@ function errorCode(err: unknown, signal: AbortSignal): ProviderResult["error"] {
   ) return "timeout";
   if (err instanceof Anthropic.RateLimitError) return "rate_limited";
   if (err instanceof Anthropic.APIConnectionError) return "network";
-  return err instanceof Anthropic.APIError ? "http" : "network";
+  if (err instanceof Anthropic.APIError) return "http";
+  // The SDK wraps every failure to connect or send in APIConnectionError, so any other error means a
+  // response had arrived: a 200 whose body was cut off (TypeError) or was not valid JSON (SyntaxError).
+  // Claude was probably paid for it. Any other error is not known to be that, so it stays `network`.
+  return err instanceof SyntaxError || err instanceof TypeError ? "truncated" : "network";
 }

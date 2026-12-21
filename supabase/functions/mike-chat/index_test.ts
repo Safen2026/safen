@@ -37,7 +37,8 @@ function deps(replies: (ProviderResult | (() => Promise<ProviderResult>))[], ove
   const d: ChatDeps = {
     hasAccess: () => Promise.resolve(true),
     claim: () => { log.claims++; return Promise.resolve({ allowed: true, remaining: 39, usageId: "u1" }); },
-    ask: (messages, signal) => {
+    ask: (messages, signal, started) => {
+      started?.(); // the real dependency says so just before it calls the model
       log.asks.push({ messages: messages as never, signal });
       const next = replies.shift();
       if (!next) throw new Error("unexpected model call");
@@ -613,4 +614,92 @@ Deno.test("SOS and 112 always win the merge", async () => {
   assertEquals(out.actions.length, 3);
   assertEquals(out.actions.slice(0, 2), CARDS);
   assertEquals(out.immediate_danger, true);
+});
+
+// ── model call started, and merge keeps 112 ──────────────────────────────────
+
+Deno.test("an ask that never reached the model before the deadline is unavailable, not failed", async () => {
+  const { d, log } = deps([]);
+  d.ask = () => never<ProviderResult>(); // never calls the started callback
+  const out = await chat(ask1, d, 40);
+  assertEquals(out.status, "unavailable");
+  assertEquals(log.finish[0][1], "unavailable");
+  assertEquals(out.remaining, 40);
+});
+
+Deno.test("an ask that throws after the model call began is recorded as failed", async () => {
+  const { d, log } = deps([]);
+  d.ask = (_m, _s, started) => { started?.(); throw new Error("boom"); };
+  const out = await chat(ask1, d);
+  assertEquals(out.status, "unavailable");
+  assertEquals(out.actions, CARDS);
+  assertEquals(log.finish[0][1], "failed");
+  assertEquals(out.remaining, 39);
+});
+
+Deno.test("an ask that rejects after the model call began is recorded as failed", async () => {
+  const { d, log } = deps([]);
+  d.ask = (_m, _s, started) => { started?.(); return Promise.reject(new Error("boom")); };
+  await chat(ask1, d);
+  assertEquals(log.finish[0][1], "failed");
+});
+
+Deno.test("an ask that throws before the model call began is unavailable", async () => {
+  const { d, log } = deps([]);
+  d.ask = () => { throw new Error("boom"); };
+  await chat(ask1, d);
+  assertEquals(log.finish[0][1], "unavailable");
+});
+
+const H112: MikeAction = { type: "show_helpline", state_code: null };
+const screens = (...names: string[]) => names.map(act);
+
+Deno.test("the first reply's 112 card is kept when the second has three other actions", async () => {
+  const { d } = deps([
+    reply({ wants_updates: true, actions: [{ type: "show_helpline", state_code: null }] }),
+    reply({ text: "Done.", actions: screens("contacts", "report", "updates") }),
+  ]);
+  const out = await chat(ask1, d);
+  assertEquals(out.actions.length, 3);
+  assert(out.actions.some((a) => a.type === "show_helpline" && a.state_code === null));
+  assertEquals(out.immediate_danger, false);
+});
+
+Deno.test("112 survives the cap when the first reply also has a state helpline and a screen", async () => {
+  const { d } = deps([
+    reply({
+      wants_updates: true,
+      actions: [{ type: "show_helpline", state_code: "LA" }, act("permissions"), { type: "show_helpline", state_code: null }],
+    }),
+    reply({ text: "Done.", actions: screens("contacts", "report") }),
+  ]);
+  const out = await chat(ask1, d);
+  assertEquals(out.actions.length, 3);
+  assert(out.actions.some((a) => a.type === "show_helpline" && a.state_code === null));
+});
+
+Deno.test("a 112 card added because an invented number was removed is kept through the merge", async () => {
+  const { d } = deps([
+    reply({ text: "Call 08099999999 now.", wants_updates: true, actions: screens("contacts") }),
+    reply({ text: "Done.", actions: screens("contacts", "report", "updates") }),
+  ]);
+  const out = await chat(ask1, d);
+  assertEquals(out.actions.length, 3);
+  assert(out.actions.some((a) => a.type === "show_helpline" && a.state_code === null));
+});
+
+Deno.test("112 in both replies appears once, and none is added when neither had it", async () => {
+  const both = deps([
+    reply({ wants_updates: true, actions: [H112] }),
+    reply({ text: "Done.", actions: [H112, act("contacts")] }),
+  ]);
+  const out = await chat(ask1, both.d);
+  assertEquals(out.actions.filter((a) => a.type === "show_helpline").length, 1);
+
+  const none = deps([
+    reply({ wants_updates: true, actions: screens("contacts") }),
+    reply({ text: "Done.", actions: screens("report", "updates") }),
+  ]);
+  const out2 = await chat(ask1, none.d);
+  assert(!out2.actions.some((a) => a.type === "show_helpline" || a.type === "show_sos"));
 });

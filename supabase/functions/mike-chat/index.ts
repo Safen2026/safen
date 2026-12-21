@@ -25,7 +25,13 @@ export interface ChatResponse {
 export interface ChatDeps {
   hasAccess(): Promise<boolean>;
   claim(): Promise<{ allowed: boolean; remaining: number; usageId: string | null }>;
-  ask(messages: Anthropic.Beta.BetaMessageParam[], signal: AbortSignal): Promise<ProviderResult>;
+  /**
+   * `onCallStarted` is called just before the request to the model is sent; until then nothing
+   * can have been paid for, so a failure before it is not counted against the user.
+   */
+  ask(
+    messages: Anthropic.Beta.BetaMessageParam[], signal: AbortSignal, onCallStarted?: () => void,
+  ): Promise<ProviderResult>;
   updates(): Promise<UpdatesResult>;
   finish(
     usageId: string, outcome: string, usage: { input: number; output: number }, latencyMs: number,
@@ -92,7 +98,8 @@ async function settle<T>(make: () => Promise<T>, ms: number): Promise<Settled<T>
 const unavailableResponse = (remaining: number | null = null) =>
   respond("unavailable", TEXT.unavailable, { actions: SOS_AND_112, remaining });
 
-interface Run { usage: { input: number; output: number }; asked: boolean }
+/** `sent` is true once a request to the model has actually been made: only then can money have been spent. */
+interface Run { usage: { input: number; output: number }; sent: boolean }
 
 export async function chat(
   messages: ChatMessage[], deps: ChatDeps, budgetMs = TOTAL_BUDGET_MS, limits: ChatLimits = {},
@@ -122,7 +129,7 @@ export async function chat(
   const claim = claimed.value;
   if (!claim.allowed) return respond("limited", TEXT.limited, { remaining: 0 });
 
-  const run: Run = { usage: { input: 0, output: 0 }, asked: false };
+  const run: Run = { usage: { input: 0, output: 0 }, sent: false };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), left());
   let outcome: string;
@@ -130,7 +137,7 @@ export async function chat(
   try {
     ({ outcome, response } = await converse(messages, deps, controller.signal, run, left, limits));
   } catch {
-    outcome = run.asked ? "failed" : "unavailable";
+    outcome = run.sent ? "failed" : "unavailable";
     response = unavailableResponse();
   } finally {
     clearTimeout(timer);
@@ -169,11 +176,16 @@ async function converse(
 
   /** One model call, cut off at the deadline even if it ignores its signal. */
   const askModel = async (list: Anthropic.Beta.BetaMessageParam[]): Promise<ProviderResult> => {
-    run.asked = true;
-    const r = await settle(() => deps.ask(list, signal), left());
+    const r = await settle(() => deps.ask(list, signal, () => { run.sent = true; }), left());
+    // A call that timed out or threw is paid for only if the request had been sent, so the deciding
+    // fact is `run.sent`, never which timer fired first. These error codes are internal: the user
+    // sees the same `unavailable` response either way.
     const result: ProviderResult = r.ok
       ? r.value
-      : { ok: false, raw: "", error: r.timedOut ? "timeout" : "network", usage: { input: 0, output: 0 } };
+      : {
+        ok: false, raw: "", usage: { input: 0, output: 0 },
+        error: !run.sent ? "http" : r.timedOut ? "timeout" : "truncated",
+      };
     run.usage.input += result.usage.input;
     run.usage.output += result.usage.output;
     return result;
@@ -236,11 +248,19 @@ async function converse(
   };
 }
 
-/** The second reply's actions first, then the first's that are not duplicates, at most 3. SOS and 112 lead. */
+/**
+ * The second reply's actions first, then the first's that are not duplicates, at most 3. SOS and
+ * the 112 card from either reply keep their place before the cap; nothing is added if neither had one.
+ */
 function mergeActions(second: MikeAction[], first: MikeAction[]): MikeAction[] {
-  const seen = new Set(second.map((a) => JSON.stringify(a)));
-  const extra = first.filter((a) => !seen.has(JSON.stringify(a)));
-  return [...second, ...extra].slice(0, MAX_ACTIONS);
+  const seen = new Set<string>();
+  const all = [...second, ...first].filter((a) => {
+    const key = JSON.stringify(a);
+    return !seen.has(key) && seen.add(key);
+  });
+  const must = (a: MikeAction) => a.type === "show_sos" || (a.type === "show_helpline" && a.state_code === null);
+  while (all.length > MAX_ACTIONS) all.splice(all.findLastIndex((a) => !must(a)), 1);
+  return all;
 }
 
 function fromReply(r: ModelReply, updates: UpdatesResult | null): ChatResponse {

@@ -1,5 +1,6 @@
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import { requestDeps } from "./db.ts";
+import { chat } from "./index.ts";
 
 const URL = "http://fake.local";
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -165,4 +166,23 @@ Deno.test("a working call returns the model's raw reply and tokens", async () =>
   const out = await requestDeps(config(f)).forUser("u", "t").ask(MSGS, new AbortController().signal);
   assertEquals(out.ok, true);
   assertEquals(out.usage, { input: 5, output: 3 });
+});
+
+Deno.test("a stalled model-setting read is never recorded as failed, however the timers fall (40 repeats)", async () => {
+  const outcomes: string[] = [];
+  for (let i = 0; i < 40; i++) {
+    const f = fake({ model: "hang" });
+    const real = requestDeps(config(f)).forUser("user-1", "t");
+    const deps = {
+      ...real,
+      hasAccess: () => Promise.resolve(true),
+      claim: () => Promise.resolve({ allowed: true, remaining: 5, usageId: "row" }),
+      finish: (_id: string, outcome: string) => { outcomes.push(outcome); return Promise.resolve(); },
+    };
+    const out = await chat([{ role: "user", text: "hi" }], deps, 25);
+    assertEquals(out.status, "unavailable");
+  }
+  assertEquals(outcomes.length, 40);
+  assertEquals(new Set(outcomes), new Set(["unavailable"]));
+  assert(!outcomes.includes("failed"));
 });

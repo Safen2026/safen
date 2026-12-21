@@ -130,7 +130,9 @@ Deno.test("failures become short codes, never exceptions, and carry no text or k
     [apiError(401), "http"],
     [apiError(529), "http"],
     [new Anthropic.APIConnectionError({ message: SECRET }), "network"],
-    [new TypeError(SECRET), "network"],
+    // Not an SDK error, so it came from reading a response that had already arrived (see the next test).
+    [new TypeError(SECRET), "truncated"],
+    [new SyntaxError(SECRET), "truncated"],
     ["a thrown string", "network"],
   ];
   for (const [thrown, error] of cases) {
@@ -163,4 +165,23 @@ Deno.test("nothing is logged", async () => {
     names.forEach((n, i) => { console[n] = real[i]; });
   }
   assertEquals(logged, []);
+});
+
+Deno.test("a 200 with a broken or cut-off body is truncated, but a real connection failure is network", async () => {
+  const json = { "content-type": "application/json" };
+  const cut = () => new Response(new ReadableStream({
+    start(c) { c.enqueue(new TextEncoder().encode('{"id":"x","cont')); c.error(new TypeError("terminated")); },
+  }), { status: 200, headers: json });
+  const cases: [string, typeof fetch, string][] = [
+    ["invalid JSON", () => Promise.resolve(new Response("{not json", { status: 200, headers: json })), "truncated"],
+    ["empty body", () => Promise.resolve(new Response("", { status: 200, headers: json })), "truncated"],
+    ["cut-off body", () => Promise.resolve(cut()), "truncated"],
+    ["no connection", () => Promise.reject(new TypeError("fetch failed")), "network"],
+    ["server error", () => Promise.resolve(new Response("{}", { status: 500, headers: json })), "http"],
+  ];
+  for (const [name, fetchImpl, error] of cases) {
+    const client = new Anthropic({ apiKey: "k", fetch: fetchImpl, maxRetries: 0 });
+    const result = await askModel("system", MESSAGES, { model: HAIKU, signal: new AbortController().signal, client });
+    assertEquals([name, result.ok, result.error], [name, false, error]);
+  }
 });
