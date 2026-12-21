@@ -27,7 +27,7 @@ export async function strikeState(db: SupabaseClient, userId: string) {
 }
 
 export async function callsToday(db: SupabaseClient, userId: string): Promise<number> {
-  const { data } = await db.rpc("ai_calls_today", { p_user: userId });
+  const { data } = await db.rpc("ai_calls_today_for", { p_user: userId, p_function: "check-report-quality" });
   return typeof data === "number" ? data : 0;
 }
 
