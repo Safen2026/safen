@@ -49,6 +49,7 @@
     "jest-expo": "^57.0.5",
     "patch-package": "^8.0.1",
     "postinstall-postinstall": "^2.1.0",
+    "test-renderer": "1.2.0",
     "typescript": "~5.9.2"
   },
   "scripts": {

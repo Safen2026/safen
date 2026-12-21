@@ -11,6 +11,7 @@ import { TopToast } from '../src/components/TopToast';
 import { toastRef } from '../src/utils/toast';
 import { CustomAlertModal } from '../src/components/CustomAlertModal';
 import { customAlertRef } from '../src/utils/customAlert';
+import { ActiveSOSHost } from '../src/components/ActiveSOSHost';
 import { useAppUpdates } from '../src/hooks/useAppUpdates';
 import { AppUpdateModal } from '../src/components/AppUpdateModal';
 import { HapticsProvider } from '../src/context/HapticsContext';
@@ -129,6 +130,7 @@ function RootNavigator({ loading, session }: { loading: boolean; session: Sessio
       </NavThemeProvider>
       <TopToast ref={toastRef} />
       <CustomAlertModal ref={customAlertRef} />
+      {session ? <ActiveSOSHost /> : null}
       
       {/* Global In-App OTA Update Prompt */}
       <AppUpdateModal 

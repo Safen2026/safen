@@ -15,11 +15,9 @@ import {
 import { MaterialCommunityIcons, Ionicons } from '@expo/vector-icons';
 import { useAlertContext } from '../context/AlertContext';
 import type { AlertResult } from '../hooks/useAlert';
-import { ActiveSOSModal } from './ActiveSOSModal';
 import { BroadcastScopeModal } from './BroadcastScopeModal';
 import { SCOPE_OPTIONS } from '../utils/broadcastScope';
 import { useTheme } from '../context/ThemeContext';
-import { showToast } from '../utils/toast';
 import { Shadows } from '../constants/Theme';
 
 // ─── Slider geometry ────────────────────────────────────────────────────────
@@ -36,7 +34,6 @@ export const SOSButton = React.memo(() => {
     loading,
     activeAlert,
     triggerAlert,
-    cancelAlert,
     broadcastScope,
     setBroadcastScope,
   } = useAlertContext();
@@ -57,8 +54,6 @@ export const SOSButton = React.memo(() => {
   const ch1 = useRef(new Animated.Value(0.25)).current;
   const ch2 = useRef(new Animated.Value(0.25)).current;
   const ch3 = useRef(new Animated.Value(0.25)).current;
-
-  const [smsMode, setSmsMode] = useState(false);
 
   // ── Animations ─────────────────────────────────────────────────────────
   useEffect(() => {
@@ -145,22 +140,11 @@ export const SOSButton = React.memo(() => {
     }
   }, [loading, pan]);
 
-  const handleCancelAlert = useCallback(async () => {
-    const success = await cancelAlert();
-    if (success) {
-      showToast({ title: 'SOS Cancelled', subtitle: 'Your contacts have been updated.' });
-    }
-    return success;
-  }, [cancelAlert]);
-
   const handleTrigger = useCallback(async () => {
     Vibration.vibrate([0, 300, 100, 300]);
     const result: AlertResult = await triggerAlert('sos');
-    if (result === 'ok') {
-      setSmsMode(false);
-    } else if (result === 'sms') {
-      setSmsMode(true);
-    } else if (result === 'no_contacts') {
+    if (result === 'ok' || result === 'sms') return;
+    if (result === 'no_contacts') {
       customAlert('No Contacts Available Offline',
         'You are offline and no emergency contacts were found in your local cache.',
         [{ text: 'OK' }]
@@ -222,14 +206,6 @@ export const SOSButton = React.memo(() => {
 
   return (
     <View style={styles.wrapper}>
-      <ActiveSOSModal
-        visible={isActivated}
-        alertId={activeAlert?.id || ''}
-        smsMode={smsMode}
-        onCancel={handleCancelAlert}
-        scope={activeAlert?.scope || broadcastScope}
-      />
-
       <Animated.View style={[styles.track, { backgroundColor: trackBgColor }]} aria-busy={loading}>
 
         {/* Pulse ring 1 — moves with thumb via translateX: pan */}
