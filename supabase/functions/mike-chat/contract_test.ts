@@ -455,3 +455,46 @@ Deno.test("messages are joined with a line break so numbers cannot merge across 
     "0803 123\n4567")!;
   assertEquals((out.actions[0] as { phone: unknown }).phone, null);
 });
+
+// ── fix round 2 ──────────────────────────────────────────────────────────────
+
+Deno.test("a typed contact number matches inside lists, pairs, dates and ratios", () => {
+  for (const u of [
+    "1. 08031234567", "08098765432 08031234567", "mum 08031234567 / 08098765432",
+    "08031234567/08098765432", "21/12/2026 08031234567", "08031234567 24/7", "08031234567 - 2 kids",
+  ]) assertEquals(contactPhone("08031234567", u), "08031234567", u);
+});
+
+Deno.test("show_sos beyond the third action survives the cap, through parseReply and the guard", () => {
+  const out = applyDangerGuard(parseReply(reply({
+    immediate_danger: false,
+    actions: [
+      flat({ type: "open_screen", screen: "contacts" }),
+      flat({ type: "open_screen", screen: "report" }),
+      flat({ type: "open_screen", screen: "updates" }),
+      flat({ type: "show_sos" }),
+    ],
+  }), "")!);
+  assertEquals(out.immediate_danger, true);
+  assertEquals(out.actions[0], { type: "show_helpline", state_code: null });
+  assertEquals(out.actions[1], { type: "show_sos" });
+  assert(out.actions.length <= 3);
+});
+
+Deno.test("police_reference must match as a whole token, not a substring", () => {
+  const ref = (v: string, user: string) =>
+    (parseReply(reply({
+      actions: [flat({ type: "draft_report", category: "missing_person", details: "x", police_reference: v })],
+    }), user)!.actions[0] as { police_reference: string | null }).police_reference;
+  assertEquals(ref("1", "room 12"), null);
+  assertEquals(ref("1", "ref 1 please"), "1");
+  assertEquals(ref("FIO/123", "it is FIO/1234"), null);
+  assertEquals(ref("123", "fio/123"), "123");
+  assertEquals(ref("FIO 123", "fio123"), "FIO 123");
+});
+
+Deno.test("text that only argued against 112 is removed, never rewritten", () => {
+  assertEquals(parseReply(reply({ text: "If 112 does not work, call 199." }), ""), null);
+  const out = parseReply(reply({ text: "Call 112 now. If 112 does not work, call 199." }), "")!;
+  assertEquals(out.text, "Call 112 now.");
+});

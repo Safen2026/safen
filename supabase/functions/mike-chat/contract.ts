@@ -4,7 +4,7 @@
 // ModelReply that has passed through them. Mike prepares actions; the user confirms.
 
 import {
-  compactText, scrubNumbers, singleNumberKey, type Typed, typedNumbers,
+  scrubNumbers, singleNumberKey, type Typed, typedNumbers, typedReference,
 } from "./phoneNumbers.ts";
 
 export type GuidanceTopic = "kidnap_threat" | "robbery" | "accident" | "fire";
@@ -190,8 +190,17 @@ export function parseReply(raw: string, userText: string): ModelReply | null {
     immediate_danger: data.immediate_danger,
     guidance_topic: oneOf(data.guidance_topic, GUIDANCE_TOPICS),
     wants_updates: data.wants_updates === true,
-    actions: actions.slice(0, MAX_ACTIONS),
+    actions: capActions(actions),
   };
+}
+
+/** At most 3 actions, but a returned show_sos is never lost to the cap. */
+function capActions(actions: MikeAction[]): MikeAction[] {
+  const capped = actions.slice(0, MAX_ACTIONS);
+  if (actions.some((a) => a.type === "show_sos") && !capped.some((a) => a.type === "show_sos")) {
+    capped[MAX_ACTIONS - 1] = { type: "show_sos" };
+  }
+  return capped;
 }
 
 /** A free-text field: untyped numbers removed (never replaced by 112), then capped. */
@@ -276,12 +285,11 @@ function keptPhone(value: unknown, typed: Typed): string | null {
   return key !== null && typed.keys.has(key) ? key : null;
 }
 
-/** A police reference is not a phone number: kept only if it is in the user's own words. */
+/** A police reference is not a phone number: kept only if it is, as a whole token, in the user's own words. */
 function keptReference(value: unknown, typed: Typed): string | null {
   const ref = clean(value, MAX_SHORT);
   if (ref === null) return null;
-  const compact = compactText(ref);
-  return compact !== "" && typed.compact.includes(compact) ? ref : null;
+  return typedReference(ref, typed) ? ref : null;
 }
 
 // ── small helpers ────────────────────────────────────────────────────────────
