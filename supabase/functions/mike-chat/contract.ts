@@ -3,6 +3,10 @@
 // parseReply and applyDangerGuard are the safety gate: the app only ever sees a
 // ModelReply that has passed through them. Mike prepares actions; the user confirms.
 
+import {
+  compactText, scrubNumbers, singleNumberKey, type Typed, typedNumbers,
+} from "./phoneNumbers.ts";
+
 export type GuidanceTopic = "kidnap_threat" | "robbery" | "accident" | "fire";
 export type ScreenName =
   | "contacts" | "report" | "helplines" | "updates"
@@ -149,19 +153,18 @@ function fail(error: string): { ok: false; error: string } {
 /**
  * Validates Claude's raw JSON into a ModelReply, or null when it is unusable.
  *
- * `userText` is ALL of the user's own messages in the request joined together,
- * not just the last one: a number typed earlier in the chat may be used later.
+ * `userText` is ALL of the user's own messages in the request, joined with a
+ * line break ("\n") by the caller (a line break never joins two digit runs, so
+ * numbers cannot combine across messages). It is not just the last message:
+ * a number typed earlier in the chat may be used later.
  *
- * Text clean-up rule (Claude must never invent a number a user might dial):
- *  - A Nigerian phone number in `text` ("0803 123 4567", "0803-123-4567",
- *    "+234 803 123 4567", "2348031234567") is replaced by "112" unless the same
- *    number (compared as its 10 national digits) appears in `userText`.
- *  - A 3-digit number (other than 112) within four words after call, dial, phone
- *    or text ("call 911", "call the police on 199") is replaced by "112" unless
- *    it appears as a standalone number in `userText`. A unit word right after it
- *    (people, naira, km, minutes, pm...) means it is a count, so it is kept.
- *  - Everything else (amounts like ₦199 or $911, years, times, dates, distances,
- *    counts, and 112 itself) is left alone.
+ * Number clean-up (Claude must never invent a number a user might dial), done by
+ * the shared finder in phoneNumbers.ts, on the text and on every action string:
+ *  - a phone number the user did not type (compared as a whole number, in any
+ *    format) and a known emergency short code with a cue in its sentence are
+ *    replaced by "112" in `text`, and deleted from action strings;
+ *  - dates, money, times, coordinates, counts, units and 112 itself are untouched.
+ * Strings are cleaned first and capped afterwards, so a cap cannot leave a stub.
  */
 export function parseReply(raw: string, userText: string): ModelReply | null {
   let data: unknown;
@@ -171,11 +174,11 @@ export function parseReply(raw: string, userText: string): ModelReply | null {
     return null;
   }
   if (!isRecord(data)) return null;
-  const rawText = clean(data.text, MAX_TEXT);
+  const typed = typedNumbers(userText);
+  const rawText = clean(data.text, MAX_TEXT, (s) => scrubNumbers(s, typed, "replace"));
   if (rawText === null) return null;
   if (typeof data.immediate_danger !== "boolean") return null;
 
-  const typed = typedNumbers(userText);
   const actions: MikeAction[] = [];
   for (const a of Array.isArray(data.actions) ? data.actions : []) {
     const action = parseAction(a, typed);
@@ -183,7 +186,7 @@ export function parseReply(raw: string, userText: string): ModelReply | null {
   }
 
   return {
-    text: scrubText(rawText, typed),
+    text: rawText,
     immediate_danger: data.immediate_danger,
     guidance_topic: oneOf(data.guidance_topic, GUIDANCE_TOPICS),
     wants_updates: data.wants_updates === true,
@@ -191,11 +194,16 @@ export function parseReply(raw: string, userText: string): ModelReply | null {
   };
 }
 
-function parseAction(a: unknown, typed: TypedNumbers): MikeAction | null {
+/** A free-text field: untyped numbers removed (never replaced by 112), then capped. */
+function field(v: unknown, max: number, typed: Typed): string | null {
+  return clean(v, max, (s) => scrubNumbers(s, typed, "remove"));
+}
+
+function parseAction(a: unknown, typed: Typed): MikeAction | null {
   if (!isRecord(a)) return null;
   switch (a.type) {
     case "add_contact": {
-      const name = clean(a.name, MAX_NAME);
+      const name = field(a.name, MAX_NAME, typed);
       if (name === null) return null;
       return {
         type: "add_contact", name,
@@ -204,7 +212,7 @@ function parseAction(a: unknown, typed: TypedNumbers): MikeAction | null {
       };
     }
     case "start_check_in": {
-      const destination = clean(a.destination, MAX_PLACE);
+      const destination = field(a.destination, MAX_PLACE, typed);
       if (destination === null) return null;
       const m = a.minutes;
       const minutes = typeof m === "number" && Number.isInteger(m) &&
@@ -214,20 +222,22 @@ function parseAction(a: unknown, typed: TypedNumbers): MikeAction | null {
       return { type: "start_check_in", destination, minutes };
     }
     case "share_trip":
-      return { type: "share_trip", contact_name: clean(a.contact_name, MAX_NAME) };
+      return { type: "share_trip", contact_name: field(a.contact_name, MAX_NAME, typed) };
     case "draft_report": {
       const category = oneOf(a.category, CATEGORIES);
-      const details = clean(a.details, MAX_DETAILS);
+      const details = field(a.details, MAX_DETAILS, typed);
       if (category === null || details === null) return null;
       return {
         type: "draft_report", category, details,
-        last_seen_at: clean(a.last_seen_at, MAX_SHORT),
-        police_reference: clean(a.police_reference, MAX_SHORT),
+        last_seen_at: field(a.last_seen_at, MAX_SHORT, typed),
+        police_reference: keptReference(a.police_reference, typed),
       };
     }
     case "show_helpline": {
-      const code = clean(a.state_code, 2)?.toUpperCase() ?? null;
-      if (code === null) return { type: "show_helpline", state_code: null };
+      if (a.state_code === null) return { type: "show_helpline", state_code: null };
+      if (typeof a.state_code !== "string") return null;
+      const code = a.state_code.trim().toUpperCase();
+      if (code === "") return { type: "show_helpline", state_code: null };
       // An unknown code is dropped: showing 112 for it would hide the mistake.
       return STATE_CODES.includes(code) ? { type: "show_helpline", state_code: code } : null;
     }
@@ -242,67 +252,36 @@ function parseAction(a: unknown, typed: TypedNumbers): MikeAction | null {
   }
 }
 
-/** Danger replies must always offer a way out: 112, SOS or guidance. */
+/**
+ * The chat shows SOS and 112 only when a message needs them, and this is what
+ * makes them appear. Danger (immediate_danger, or the model offering SOS at all)
+ * always gives both, once each, first; the cap of 3 applies after them.
+ */
 export function applyDangerGuard(reply: ModelReply): ModelReply {
-  if (!reply.immediate_danger) return reply;
-  const covered = reply.guidance_topic !== null || reply.actions.some((a) =>
-    a.type === "show_sos" || (a.type === "show_helpline" && a.state_code === null)
-  );
-  if (covered) return reply;
-  const actions: MikeAction[] = [
-    { type: "show_helpline", state_code: null },
-    { type: "show_sos" },
-    ...reply.actions,
-  ];
-  return { ...reply, actions: actions.slice(0, MAX_ACTIONS) };
+  const isHelpline112 = (a: MikeAction) => a.type === "show_helpline" && a.state_code === null;
+  const danger = reply.immediate_danger || reply.actions.some((a) => a.type === "show_sos");
+  if (!danger) return reply;
+  const rest = reply.actions.filter((a) => a.type !== "show_sos" && !isHelpline112(a));
+  const actions: MikeAction[] = [{ type: "show_helpline", state_code: null }, { type: "show_sos" }, ...rest];
+  return { ...reply, immediate_danger: true, actions: actions.slice(0, MAX_ACTIONS) };
 }
 
 // ── phone handling ───────────────────────────────────────────────────────────
 
-// Long form: 0803..., +234..., 234... with optional spaces or hyphens.
-const LONG_PHONE = /(?<![\d₦$.,])(?:\+?234|0)[\s-]?[789]\d{2}[\s-]?\d{3}[\s-]?\d{4}(?!\d)/g;
-// Short form: a 3-digit number shortly after call/dial/phone/text, not followed by a unit.
-const SHORT_AFTER_VERB = new RegExp(
-  "\\b(call|dial|phone|text)\\b((?:\\s+[A-Za-z']+){0,4}?\\s*:?\\s+)(\\d{3})(?!\\d|[.,]\\d)" +
-    "(?!\\s*(?:%|naira|km|kilomet|met|m\\b|min|hour|hr|day|week|month|year|people|persons?|times|reports?|items?|am\\b|pm\\b))",
-  "gi",
-);
-const STANDALONE_SHORT = /(?<![\d₦$#.,])\d{3}(?![\d]|[.,]\d)/g;
-
-interface TypedNumbers { national: Set<string>; short: Set<string> }
-
-/** Ten national digits of a Nigerian number, or null if it is not one. */
-function nationalDigits(s: string): string | null {
-  let d = s.replace(/\D/g, "");
-  if (d.startsWith("234") && d.length === 13) d = d.slice(3);
-  else if (d.startsWith("0") && d.length === 11) d = d.slice(1);
-  return /^[789]\d{9}$/.test(d) ? d : null;
-}
-
-function typedNumbers(userText: string): TypedNumbers {
-  const national = new Set<string>();
-  for (const m of userText.matchAll(LONG_PHONE)) {
-    const n = nationalDigits(m[0]);
-    if (n) national.add(n);
-  }
-  return { national, short: new Set(userText.match(STANDALONE_SHORT) ?? []) };
-}
-
-function keptPhone(value: unknown, typed: TypedNumbers): string | null {
-  const phone = clean(value, 20);
+/** A contact number is kept, in one normal form, only when the user typed that whole number. */
+function keptPhone(value: unknown, typed: Typed): string | null {
+  const phone = clean(value, 60);
   if (phone === null) return null;
-  const n = nationalDigits(phone);
-  return n !== null && typed.national.has(n) ? phone : null;
+  const key = singleNumberKey(phone);
+  return key !== null && typed.keys.has(key) ? key : null;
 }
 
-function scrubText(text: string, typed: TypedNumbers): string {
-  return text
-    .replace(LONG_PHONE, (m) => {
-      const n = nationalDigits(m);
-      return n !== null && typed.national.has(n) ? m : "112";
-    })
-    .replace(SHORT_AFTER_VERB, (m, verb: string, gap: string, num: string) =>
-      num === "112" || typed.short.has(num) ? m : `${verb}${gap}112`);
+/** A police reference is not a phone number: kept only if it is in the user's own words. */
+function keptReference(value: unknown, typed: Typed): string | null {
+  const ref = clean(value, MAX_SHORT);
+  if (ref === null) return null;
+  const compact = compactText(ref);
+  return compact !== "" && typed.compact.includes(compact) ? ref : null;
 }
 
 // ── small helpers ────────────────────────────────────────────────────────────
@@ -311,10 +290,12 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
-/** Trimmed string capped at `max`, or null when not a string or blank. */
-function clean(v: unknown, max: number): string | null {
+/** Trimmed string, optionally cleaned, then capped at `max`; null when not a string or blank. */
+function clean(v: unknown, max: number, fix?: (s: string) => string): string | null {
   if (typeof v !== "string") return null;
-  const t = v.trim().slice(0, max).trim();
+  let t = v.trim();
+  if (fix) t = fix(t).trim(); // clean first, then cap
+  t = t.slice(0, max).trim();
   return t === "" ? null : t;
 }
 

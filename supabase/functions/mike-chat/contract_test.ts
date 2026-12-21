@@ -1,7 +1,7 @@
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import {
-  applyDangerGuard, parseReply, parseRequest, REPLY_SCHEMA, STATE_CODES,
-  type ModelReply,
+  applyDangerGuard, type MikeAction, type ModelReply, parseReply, parseRequest, REPLY_SCHEMA,
+  STATE_CODES,
 } from "./contract.ts";
 
 // ── helpers ──────────────────────────────────────────────────────────────────
@@ -190,9 +190,9 @@ Deno.test("a contact number is kept when the user typed it, in any common format
     (parseReply(reply({ actions: [flat({ type: "add_contact", name: "A", phone: modelPhone })] }), userText)!
       .actions[0] as { phone: string | null }).phone;
   assertEquals(phoneOf("08031234567", "add Ada 0803 123 4567"), "08031234567");
-  assertEquals(phoneOf("+2348031234567", "add Ada 08031234567"), "+2348031234567");
+  assertEquals(phoneOf("+2348031234567", "add Ada 08031234567"), "08031234567");
   assertEquals(phoneOf("08031234567", "add Ada +234 803 123 4567"), "08031234567");
-  assertEquals(phoneOf("2348031234567", "add Ada 0803-123-4567"), "2348031234567");
+  assertEquals(phoneOf("2348031234567", "add Ada 0803-123-4567"), "08031234567");
   assertEquals(phoneOf("08031234567", "add Ada 08031234568"), null);
   assertEquals(phoneOf("12345", "12345"), null);
 });
@@ -248,33 +248,63 @@ const base = (over: Partial<ModelReply>): ModelReply => ({
   text: "t", immediate_danger: true, guidance_topic: null, wants_updates: false, actions: [], ...over,
 });
 
-Deno.test("danger without SOS, 112 helpline or guidance gains both, placed first", () => {
-  const out = applyDangerGuard(base({ actions: [{ type: "open_screen", screen: "contacts" }] }));
-  assertEquals(out.actions, [
-    { type: "show_helpline", state_code: null },
-    { type: "show_sos" },
-    { type: "open_screen", screen: "contacts" },
-  ]);
+const H112: MikeAction = { type: "show_helpline", state_code: null };
+const SOS: MikeAction = { type: "show_sos" };
+const SCREEN: MikeAction = { type: "open_screen", screen: "contacts" };
+
+Deno.test("danger without SOS or 112 gains both, placed first", () => {
+  const out = applyDangerGuard(base({ actions: [SCREEN] }));
+  assertEquals(out.actions, [H112, SOS, SCREEN]);
+  assertEquals(out.immediate_danger, true);
 });
 
-Deno.test("danger guard leaves safe replies unchanged", () => {
-  const withSos = base({ actions: [{ type: "show_sos" }] });
-  const withHelpline = base({ actions: [{ type: "show_helpline", state_code: null }] });
-  const withTopic = base({ guidance_topic: "robbery" });
-  const calm = base({ immediate_danger: false });
-  for (const r of [withSos, withHelpline, withTopic, calm]) assertEquals(applyDangerGuard(r), r);
+Deno.test("danger with a guidance topic still gets both", () => {
+  assertEquals(applyDangerGuard(base({ guidance_topic: "robbery" })).actions, [H112, SOS]);
 });
 
-Deno.test("a state helpline alone does not satisfy the guard", () => {
-  const out = applyDangerGuard(base({ actions: [{ type: "show_helpline", state_code: "LA" }] }));
-  assertEquals(out.actions[0], { type: "show_helpline", state_code: null });
-  assertEquals(out.actions[1], { type: "show_sos" });
-  assert(out.actions.length <= 3);
+Deno.test("danger with only SOS, or only 112, gets the other one", () => {
+  assertEquals(applyDangerGuard(base({ actions: [SOS] })).actions, [H112, SOS]);
+  assertEquals(applyDangerGuard(base({ actions: [H112] })).actions, [H112, SOS]);
+  assertEquals(applyDangerGuard(base({ actions: [SOS, SCREEN] })).actions, [H112, SOS, SCREEN]);
+});
+
+Deno.test("duplicates collapse to one 112 and one SOS", () => {
+  const out = applyDangerGuard(base({ actions: [SOS, H112, SOS, H112, SCREEN] }));
+  assertEquals(out.actions, [H112, SOS, SCREEN]);
+});
+
+Deno.test("a state helpline does not count as 112", () => {
+  const lagos: MikeAction = { type: "show_helpline", state_code: "LA" };
+  assertEquals(applyDangerGuard(base({ actions: [lagos] })).actions, [H112, SOS, lagos]);
+});
+
+Deno.test("the cap of 3 applies after SOS and 112", () => {
+  const three: MikeAction[] = [
+    SCREEN, { type: "open_screen", screen: "report" }, { type: "open_screen", screen: "updates" },
+  ];
+  assertEquals(applyDangerGuard(base({ actions: three })).actions, [H112, SOS, SCREEN]);
+  assertEquals(applyDangerGuard(base({ actions: [...three, SOS] })).actions, [H112, SOS, SCREEN]);
+});
+
+Deno.test("a reply that offers SOS counts as danger", () => {
+  const out = applyDangerGuard(base({ immediate_danger: false, actions: [SOS] }));
+  assertEquals(out.immediate_danger, true);
+  assertEquals(out.actions, [H112, SOS]);
+});
+
+Deno.test("a calm reply is returned unchanged", () => {
+  const calm = base({ immediate_danger: false, actions: [SCREEN, H112] });
+  assertEquals(applyDangerGuard(calm), calm);
+  const noActions = base({ immediate_danger: false, guidance_topic: "fire" });
+  assertEquals(applyDangerGuard(noActions), noActions);
 });
 
 // ── REPLY_SCHEMA obeys Claude's structured-output rules ─────────────────────
 
-const BANNED = ["oneOf", "not", "minimum", "maximum", "minLength", "maxLength", "minItems", "$ref", "$defs", "definitions"];
+const BANNED = [
+  "oneOf", "not", "minimum", "maximum", "minLength", "maxLength", "minItems", "maxItems",
+  "$ref", "$defs", "definitions",
+];
 type Node = Record<string, unknown>;
 
 function walk(node: unknown, path: string, problems: string[], count: { nullable: number }) {
@@ -282,7 +312,6 @@ function walk(node: unknown, path: string, problems: string[], count: { nullable
   if (node === null || typeof node !== "object") return;
   const o = node as Node;
   for (const k of BANNED) if (k in o) problems.push(`${path}: banned keyword ${k}`);
-  if ("maxItems" in o && (o.maxItems as number) > 1) problems.push(`${path}: maxItems above 1`);
   if ("anyOf" in o && ("type" in o || "properties" in o)) problems.push(`${path}: anyOf beside type or properties`);
   if (Array.isArray(o.type) && o.type.includes("null")) count.nullable++;
   if (Array.isArray(o.anyOf) && o.anyOf.some((a) => (a as Node)?.type === "null")) count.nullable++;
@@ -309,4 +338,120 @@ Deno.test("the schema walker catches violations", () => {
   const problems: string[] = [];
   walk({ type: "object", properties: { a: { type: "string", minLength: 1 } }, required: [] }, "$", problems, { nullable: 0 });
   assert(problems.length >= 3);
+});
+
+// ── fix round 1 ──────────────────────────────────────────────────────────────
+
+const contactPhone = (modelPhone: string, userText: string) =>
+  (parseReply(reply({ actions: [flat({ type: "add_contact", name: "A", phone: modelPhone })] }), userText)!
+    .actions[0] as { phone: string | null }).phone;
+
+Deno.test("a typed contact number is kept in any format the user used", () => {
+  for (const u of [
+    "0803.123.4567", "0803 1234 567", "0803 12 34 567", "(0803) 123 4567", "0803\u2013123\u2013" + "4567",
+    "0803  123  4567", "+234 (0) 803 123 4567", "+23408031234567", "8031234567",
+    "her number.08031234567", "08098765432,08031234567",
+  ]) assertEquals(contactPhone("08031234567", u), "08031234567", u);
+  assertEquals(contactPhone("+234 (0) 803 123 4567", "08031234567"), "08031234567");
+});
+
+Deno.test("a contact number is not kept when the user's digits are only part of a longer number", () => {
+  for (const u of [
+    "0803 123 4567 890", "0803 123 4567 1", "acct 1234 0803 123 4567", "ref 12-0803-123-4567",
+    "ref-08031234567-99", "0803\n1234567",
+  ]) assertEquals(contactPhone("08031234567", u), null, u);
+});
+
+Deno.test("a kept contact number comes back in one clean form", () => {
+  assertEquals(contactPhone("call 0803 123 4567 x", "0803 123 4567"), "08031234567");
+  assertEquals(contactPhone("0803 123 4567 (mum)", "0803 123 4567"), "08031234567");
+  assertEquals(contactPhone("+44 20 7946 0958", "+44 20 7946 0958"), "+442079460958");
+  assertEquals(contactPhone("08031234567 or 08098765432", "08031234567"), null);
+});
+
+Deno.test("numbers the user did not type are removed from action strings, never replaced by 112", () => {
+  const out = parseReply(reply({
+    actions: [
+      flat({ type: "add_contact", name: "Police 08099999999" }),
+      flat({ type: "start_check_in", destination: "Station, call 08099999999", minutes: 10 }),
+      flat({ type: "share_trip", contact_name: "08099999999" }),
+    ],
+  }), "")!;
+  assertEquals(out.actions, [
+    { type: "add_contact", name: "Police", relationship: null, phone: null },
+    { type: "start_check_in", destination: "Station, call", minutes: 10 },
+    { type: "share_trip", contact_name: null },
+  ]);
+  const report = parseReply(reply({
+    actions: [
+      flat({
+        type: "draft_report", category: "security", details: "Call police on 08099999999 or 199",
+        last_seen_at: "08099999999", police_reference: "08099999999",
+      }),
+    ],
+  }), "")!;
+  assertEquals(report.actions, [
+    { type: "draft_report", category: "security", details: "Call police", last_seen_at: null, police_reference: null },
+  ]);
+});
+
+Deno.test("an action whose required field is only a number is dropped", () => {
+  const out = parseReply(reply({
+    actions: [
+      flat({ type: "add_contact", name: "08099999999" }),
+      flat({ type: "start_check_in", destination: "0809 999 9999" }),
+      flat({ type: "draft_report", category: "fire", details: "+234 809 999 9999" }),
+    ],
+  }), "")!;
+  assertEquals(out.actions, []);
+});
+
+Deno.test("a number the user typed may stay in an action string", () => {
+  const out = parseReply(reply({
+    actions: [flat({ type: "add_contact", name: "Ada 08031234567" })],
+  }), "Ada is 0803 123 4567")!;
+  assertEquals((out.actions[0] as { name: string }).name, "Ada 08031234567");
+});
+
+Deno.test("police_reference is kept only when it is in the user's own words", () => {
+  const ref = (v: string, user: string) =>
+    (parseReply(reply({
+      actions: [flat({ type: "draft_report", category: "missing_person", details: "x", police_reference: v })],
+    }), user)!.actions[0] as { police_reference: string | null }).police_reference;
+  assertEquals(ref("FIO/123/45", "the ref is fio/123/45 ok"), "FIO/123/45");
+  assertEquals(ref("FIO 123", "ref fio123"), "FIO 123");
+  assertEquals(ref("FIO/999", "the ref is fio/123/45"), null);
+  assertEquals(ref("FIO/999", ""), null);
+});
+
+Deno.test("state_code is compared whole, not cut to two letters", () => {
+  const act = (state_code: unknown) =>
+    parseReply(reply({ actions: [flat({ type: "show_helpline", state_code })] }), "")!.actions;
+  assertEquals(act("BAYELSA"), []);
+  assertEquals(act("LAX"), []);
+  assertEquals(act(5), []);
+  assertEquals(act({}), []);
+  assertEquals(act(["LA"]), []);
+  assertEquals(act("  la "), [{ type: "show_helpline", state_code: "LA" }]);
+  assertEquals(act(null), [{ type: "show_helpline", state_code: null }]);
+  assertEquals(act(""), [{ type: "show_helpline", state_code: null }]);
+});
+
+Deno.test("text is cleaned before it is capped, so no number stub survives the cap", () => {
+  for (const pad of [1980, 1985, 1988, 1990, 1992, 1995, 1999]) {
+    const out = parseReply(reply({ text: "a".repeat(pad) + " 08099999999 bbb" }), "")!;
+    assertEquals(/\d/.test(out.text.replace(/112/g, "")), false, `pad ${pad}: ${out.text.slice(-20)}`);
+    assert(out.text.length <= 2000);
+  }
+});
+
+Deno.test("text keeps its line breaks and punctuation around replaced numbers", () => {
+  const out = parseReply(reply({ text: "Mum: 0803 123 4567\n\n- Dad: 0809 876 5432!" }), "")!;
+  assertEquals(out.text, "Mum: 112\n\n- Dad: 112!");
+});
+
+Deno.test("messages are joined with a line break so numbers cannot merge across messages", () => {
+  const out = parseReply(reply({ actions: [flat({ type: "add_contact", name: "A", phone: "08031234567" })] }),
+    "0803 123\n4567")!;
+  assertEquals((out.actions[0] as { phone: unknown }).phone, null);
 });
