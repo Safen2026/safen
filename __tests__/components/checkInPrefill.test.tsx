@@ -8,6 +8,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import HomeScreen from '../../app/(tabs)/index';
 import { clearPrefills, setPrefill } from '../../src/lib/prefill';
 import { customAlert } from '../../src/utils/customAlert';
+import { showToast } from '../../src/utils/toast';
 
 jest.setTimeout(30000);
 
@@ -17,11 +18,12 @@ const NOTICE =
 const mockStartCheckIn = jest.fn();
 const mockCancelCheckIn = jest.fn();
 const mockConfirmSafe = jest.fn();
-let mockCheckIn: { isActive: boolean; isRestored: boolean };
+let mockCheckIn: { isActive: boolean; isRestored: boolean; restoreFailed?: boolean };
+let mockFocused = true;
 
 jest.mock('expo-router', () => ({
   useFocusEffect: (callback: () => void | (() => void)) =>
-    jest.requireActual('react').useEffect(callback, [callback]),
+    jest.requireActual('react').useEffect(() => (mockFocused ? callback() : undefined), [callback, mockFocused]),
   useRouter: () => ({ push: jest.fn() }),
 }));
 jest.mock('../../src/hooks/useSafeCheckIn', () => ({
@@ -31,6 +33,7 @@ jest.mock('../../src/hooks/useSafeCheckIn', () => ({
     isExpired: false,
     isActive: mockCheckIn.isActive,
     isRestored: mockCheckIn.isRestored,
+    restoreFailed: mockCheckIn.restoreFailed ?? false,
     startCheckIn: mockStartCheckIn,
     confirmSafe: mockConfirmSafe,
     cancelCheckIn: mockCancelCheckIn,
@@ -54,6 +57,7 @@ jest.mock('../../src/components/LocationCard', () => ({ LocationCard: () => null
 jest.mock('../../src/components/PermissionWarningBanner', () => ({ PermissionWarningBanner: () => null }));
 jest.mock('../../src/components/CommunityAlertBanner', () => ({ CommunityAlertBanner: () => null }));
 jest.mock('@react-native-community/datetimepicker', () => () => null);
+jest.mock('../../src/utils/toast', () => ({ showToast: jest.fn(), toastRef: { current: null } }));
 jest.mock('../../src/utils/customAlert', () => ({ customAlert: jest.fn(), customAlertRef: { current: null } }));
 jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null, MaterialCommunityIcons: () => null }));
 jest.mock('react-native-safe-area-context', () => ({
@@ -71,7 +75,13 @@ beforeEach(() => {
   jest.clearAllMocks();
   clearPrefills();
   mockCheckIn = { isActive: false, isRestored: true };
+  mockFocused = true;
+  mockStartCheckIn.mockReset();
 });
+
+const FINISH_FIRST = 'Finish this form first, then ask Mike again.';
+const NOT_STARTED = 'Your check-in did not start. Please try again.';
+const EARLIER_ON = 'Your earlier check-in is still on.';
 
 describe('check-in prefill', () => {
   it('opens the form with the destination, the Start Check-In button and the keep-open notice', async () => {
@@ -141,6 +151,30 @@ describe('check-in prefill', () => {
     await act(async () => setPrefill('checkIn', { destination: 'From Mike', minutes: 30 }));
     expect(destination()).toBe('Mine');
     expect(screen.queryByText(NOTICE)).toBeNull();
+    expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ title: FINISH_FIRST }));
+  });
+
+  it('opens only while Home is focused, and holds a waiting form until it is focused again', async () => {
+    mockCheckIn = { isActive: false, isRestored: false };
+    setPrefill('checkIn', { destination: 'Lekki', minutes: 30 });
+    const view = await render(<HomeScreen />);
+    mockFocused = false;
+    await view.rerender(<HomeScreen />);
+    mockCheckIn = { isActive: false, isRestored: true };
+    await view.rerender(<HomeScreen />);
+    expect(isOpen()).toBe(false);
+    mockFocused = true;
+    await view.rerender(<HomeScreen />);
+    expect(isOpen()).toBe(true);
+    expect(destination()).toBe('Lekki');
+  });
+
+  it('asks the replacement question when the saved check-in could not be read', async () => {
+    mockCheckIn = { isActive: false, isRestored: true, restoreFailed: true };
+    setPrefill('checkIn', { destination: 'Lekki', minutes: 30 });
+    await render(<HomeScreen />);
+    expect(customAlert).toHaveBeenCalledWith('Replace your current check-in?', expect.any(String), expect.any(Array));
+    expect(isOpen()).toBe(false);
   });
 
   it('waits until the saved check-in has been looked up', async () => {
@@ -197,6 +231,50 @@ describe('check-in prefill with a check-in already running', () => {
     expect(mockStartCheckIn).not.toHaveBeenCalled();
     await pressStart();
     expect(mockStartCheckIn).toHaveBeenCalledWith({ destination: 'Lekki', durationMinutes: 60, notifyContacts: true });
+  });
+});
+
+describe('a check-in that fails to start', () => {
+  it('keeps the form open with its values and says the check-in did not start', async () => {
+    mockStartCheckIn.mockRejectedValue(new Error('schedule failed'));
+    setPrefill('checkIn', { destination: 'Lekki', minutes: 75 });
+    await render(<HomeScreen />);
+    await pressStart();
+    expect(isOpen()).toBe(true);
+    expect(destination()).toBe('Lekki');
+    expect(screen.getByText(NOT_STARTED)).toBeTruthy();
+    expect(screen.queryByText(EARLIER_ON)).toBeNull();
+  });
+
+  it('adds that the earlier check-in is still on when one is running', async () => {
+    mockCheckIn = { isActive: true, isRestored: true };
+    mockStartCheckIn.mockRejectedValue(new Error('schedule failed'));
+    await render(<HomeScreen />);
+    await fireEvent.press(screen.getByLabelText('Open check-in'));
+    await fireEvent.press(screen.getByLabelText('Update Timer'));
+    expect(isOpen()).toBe(true);
+    expect(screen.getByText(`${NOT_STARTED} ${EARLIER_ON}`)).toBeTruthy();
+  });
+
+  it('lets the user press the button again after a failure, and closes on success', async () => {
+    mockStartCheckIn.mockRejectedValueOnce(new Error('schedule failed')).mockResolvedValue(undefined);
+    setPrefill('checkIn', { destination: 'Lekki', minutes: 30 });
+    await render(<HomeScreen />);
+    await pressStart();
+    expect(screen.getByText(NOT_STARTED)).toBeTruthy();
+    await pressStart();
+    expect(isOpen()).toBe(false);
+    expect(mockStartCheckIn).toHaveBeenCalledTimes(2);
+  });
+
+  it('closes the form with no message when the check-in starts', async () => {
+    mockStartCheckIn.mockResolvedValue(undefined);
+    await render(<HomeScreen />);
+    await fireEvent.press(screen.getByLabelText('Open check-in'));
+    await fireEvent.changeText(screen.getByLabelText('Enter destination'), 'Yaba');
+    await pressStart();
+    expect(isOpen()).toBe(false);
+    expect(screen.queryByText(NOT_STARTED)).toBeNull();
   });
 });
 

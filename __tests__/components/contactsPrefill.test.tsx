@@ -8,19 +8,21 @@ import ContactsScreen from '../../app/(tabs)/contacts';
 import { clearPrefills, setPrefill } from '../../src/lib/prefill';
 import { customAlert } from '../../src/utils/customAlert';
 import { supabase } from '../../src/lib/supabase';
+import { showToast } from '../../src/utils/toast';
 
 jest.setTimeout(30000);
 
 let mockParams: { openAdd?: string } = {};
 let mockContacts: { id: string; name: string; phone: string; status: string }[] = [];
 let mockLoading = false;
+let mockFocused = true;
 const mockFetchContacts = jest.fn();
 // Like the real router, one stable object; the real setParams also clears openAdd.
 const mockRouter = { setParams: () => { mockParams = {}; }, push: jest.fn() };
 
 jest.mock('expo-router', () => ({
   useFocusEffect: (callback: () => void | (() => void)) =>
-    jest.requireActual('react').useEffect(callback, [callback]),
+    jest.requireActual('react').useEffect(() => (mockFocused ? callback() : undefined), [callback, mockFocused]),
   useLocalSearchParams: () => mockParams,
   useRouter: () => mockRouter,
 }));
@@ -75,6 +77,7 @@ beforeEach(() => {
   mockParams = {};
   mockContacts = [];
   mockLoading = false;
+  mockFocused = true;
 });
 
 describe('contact prefill', () => {
@@ -163,6 +166,21 @@ describe('contact prefill', () => {
     expect(sheetForm()).toEqual({ name: '', phone: '', relationship: '' });
     await act(async () => setPrefill('contact', ADA));
     expect(sheetForm()).toEqual({ name: '', phone: '', relationship: '' });
+    expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Finish this form first, then ask Mike again.' }));
+  });
+
+  it('opens only while the Contacts tab is focused, and holds a waiting form until it is focused again', async () => {
+    mockLoading = true;
+    setPrefill('contact', ADA);
+    const view = await render(<ContactsScreen />);
+    mockFocused = false;
+    await view.rerender(<ContactsScreen />);
+    mockLoading = false;
+    await view.rerender(<ContactsScreen />);
+    expect(screen.queryByTestId('sheet')).toBeNull();
+    mockFocused = true;
+    await view.rerender(<ContactsScreen />);
+    expect(sheetForm()).toEqual(ADA);
   });
 
   it('drops an old prefill instead of opening it later', async () => {

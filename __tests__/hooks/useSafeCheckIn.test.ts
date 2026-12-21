@@ -326,3 +326,199 @@ describe('useSafeCheckIn (real hook)', () => {
     expect(result.current.isActive).toBe(true);
   });
 });
+
+// ─── Fix round 1: never lose a running check-in ───────────────────────────────
+describe('useSafeCheckIn (replacing, failing and restoring)', () => {
+  const { notifyCheckInMissed } = jest.requireMock('../../src/lib/notifications') as { notifyCheckInMissed: jest.Mock };
+  const schedule = Notifications!.scheduleNotificationAsync as jest.Mock;
+  const cancel = Notifications!.cancelScheduledNotificationAsync as jest.Mock;
+  const KEY = 'safen_active_check_in';
+  const MIN = 60 * 1000;
+  const data = { destination: 'Airport', durationMinutes: 60, notifyContacts: true };
+  let store: Map<string, string>;
+
+  const deferred = <T,>() => {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>((res) => { resolve = res; });
+    return { promise, resolve };
+  };
+  const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  const saved = () => JSON.parse(store.get(KEY) ?? 'null');
+  const oldSession = (deadlineOffsetMs: number) => ({
+    destination: 'Old Place',
+    durationMinutes: 60,
+    notifyContacts: true,
+    startedAt: Date.now() - 60 * MIN,
+    deadlineAt: Date.now() + deadlineOffsetMs,
+    reminderNotifId: 'old-r',
+    deadlineNotifId: 'old-d',
+    contactAlertNotifId: 'old-c',
+  });
+  const withSaved = (session: object) => store.set(KEY, JSON.stringify(session));
+  const cancelledIds = () => cancel.mock.calls.map((c) => c[0]).sort();
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    store = new Map();
+    (secureStorage.getItem as jest.Mock).mockImplementation(async (k: string) => store.get(k) ?? null);
+    (secureStorage.setItem as jest.Mock).mockImplementation(async (k: string, v: string) => { store.set(k, v); });
+    (secureStorage.removeItem as jest.Mock).mockImplementation(async (k: string) => { store.delete(k); });
+    cancel.mockResolvedValue(undefined);
+    notifyCheckInMissed.mockResolvedValue(true);
+    let n = 0;
+    schedule.mockImplementation(async () => `new-${++n}`);
+  });
+
+  describe('replacing a running check-in', () => {
+    it('keeps the new check-in when the old one\'s missed alert finishes while its cancel is still running', async () => {
+      withSaved(oldSession(-6 * MIN)); // missed more than 5 minutes ago: the alert fires on restore
+      const alert = deferred<boolean>();
+      notifyCheckInMissed.mockReturnValue(alert.promise);
+      const gate = deferred<void>();
+      cancel.mockReturnValue(gate.promise);
+
+      const { result } = await renderHook(() => useSafeCheckIn());
+      await waitFor(() => expect(notifyCheckInMissed).toHaveBeenCalledTimes(1));
+
+      let started!: Promise<unknown>;
+      await act(async () => { started = result.current.startCheckIn(data); await flush(); });
+      expect(saved().destination).toBe('Airport');
+
+      await act(async () => { alert.resolve(true); await flush(); });
+      expect(saved().destination).toBe('Airport');
+      expect(saved().contactsAlerted).toBeUndefined();
+
+      await act(async () => { gate.resolve(); await started; });
+      expect(result.current.session?.destination).toBe('Airport');
+      expect(cancelledIds()).toEqual(['old-c', 'old-d', 'old-r']);
+
+      // After a restart the new check-in is still there.
+      const restarted = await renderHook(() => useSafeCheckIn());
+      await waitFor(() => expect(restarted.result.current.isRestored).toBe(true));
+      expect(restarted.result.current.session?.destination).toBe('Airport');
+      expect(restarted.result.current.session?.contactsAlerted).toBeUndefined();
+    });
+
+    it('does not let a confirm-safe on the old check-in empty the new one', async () => {
+      withSaved(oldSession(30 * MIN));
+      const { result } = await renderHook(() => useSafeCheckIn());
+      await waitFor(() => expect(result.current.isActive).toBe(true));
+      const confirmOld = result.current.confirmSafe;
+      const gate = deferred<void>();
+      cancel.mockReturnValue(gate.promise);
+
+      let started!: Promise<unknown>;
+      let confirmed!: Promise<unknown>;
+      await act(async () => {
+        started = result.current.startCheckIn(data);
+        await flush();
+        confirmed = confirmOld();
+        await flush();
+      });
+      await act(async () => { gate.resolve(); await Promise.all([started, confirmed]); });
+
+      expect(saved().destination).toBe('Airport');
+      expect(secureStorage.removeItem).not.toHaveBeenCalled();
+      expect(result.current.session?.destination).toBe('Airport');
+
+      const restarted = await renderHook(() => useSafeCheckIn());
+      await waitFor(() => expect(restarted.result.current.isRestored).toBe(true));
+      expect(restarted.result.current.session?.destination).toBe('Airport');
+    });
+  });
+
+  describe('when nothing is being replaced', () => {
+    it('confirm safe still cancels the notifications, clears storage and ends the session', async () => {
+      withSaved(oldSession(30 * MIN));
+      const { result } = await renderHook(() => useSafeCheckIn());
+      await waitFor(() => expect(result.current.isActive).toBe(true));
+      await act(async () => { await result.current.confirmSafe(); });
+      expect(cancelledIds()).toEqual(['old-c', 'old-d', 'old-r']);
+      expect(store.has(KEY)).toBe(false);
+      expect(result.current.session).toBeNull();
+    });
+
+    it('cancel check-in still ends the session', async () => {
+      withSaved(oldSession(30 * MIN));
+      const { result } = await renderHook(() => useSafeCheckIn());
+      await waitFor(() => expect(result.current.isActive).toBe(true));
+      await act(async () => { await result.current.cancelCheckIn(); });
+      expect(store.has(KEY)).toBe(false);
+      expect(result.current.session).toBeNull();
+    });
+
+    it('a missed alert still marks contacts as alerted, in storage and in the session', async () => {
+      withSaved(oldSession(-6 * MIN));
+      const { result } = await renderHook(() => useSafeCheckIn());
+      await waitFor(() => expect(result.current.session?.contactsAlerted).toBe(true));
+      expect(notifyCheckInMissed).toHaveBeenCalledWith({ destination: 'Old Place' });
+      expect(saved().contactsAlerted).toBe(true);
+    });
+  });
+
+  describe('when a check-in fails to start', () => {
+    it('a failed first start cancels what it scheduled, saves nothing and reports the failure', async () => {
+      schedule.mockReset();
+      schedule.mockResolvedValueOnce('new-1').mockRejectedValueOnce(new Error('schedule failed'));
+      const { result } = await renderHook(() => useSafeCheckIn());
+      await waitFor(() => expect(result.current.isRestored).toBe(true));
+      let error: unknown;
+      await act(async () => { await result.current.startCheckIn(data).catch((e: unknown) => { error = e; }); });
+      expect(error).toBeInstanceOf(Error);
+      expect(cancelledIds()).toEqual(['new-1']);
+      expect(store.has(KEY)).toBe(false);
+      expect(result.current.session).toBeNull();
+    });
+
+    it('a failed replacement (scheduling) keeps the old check-in and does not cancel its notifications', async () => {
+      withSaved(oldSession(30 * MIN));
+      const { result } = await renderHook(() => useSafeCheckIn());
+      await waitFor(() => expect(result.current.isActive).toBe(true));
+      schedule.mockReset();
+      schedule.mockResolvedValueOnce('new-1').mockRejectedValueOnce(new Error('schedule failed'));
+      let error: unknown;
+      await act(async () => { await result.current.startCheckIn(data).catch((e: unknown) => { error = e; }); });
+      expect(error).toBeInstanceOf(Error);
+      expect(cancelledIds()).toEqual(['new-1']);
+      expect(saved().destination).toBe('Old Place');
+      expect(result.current.session?.destination).toBe('Old Place');
+    });
+
+    it('a failed replacement (saving) cancels the new notifications, keeps the old ones and the old session', async () => {
+      withSaved(oldSession(30 * MIN));
+      const { result } = await renderHook(() => useSafeCheckIn());
+      await waitFor(() => expect(result.current.isActive).toBe(true));
+      (secureStorage.setItem as jest.Mock).mockRejectedValueOnce(new Error('disk full'));
+      let error: unknown;
+      await act(async () => { await result.current.startCheckIn(data).catch((e: unknown) => { error = e; }); });
+      expect(error).toBeInstanceOf(Error);
+      expect(cancelledIds()).toEqual(['new-1', 'new-2', 'new-3']);
+      expect(saved().destination).toBe('Old Place');
+      expect(result.current.session?.destination).toBe('Old Place');
+    });
+  });
+
+  describe('restoring the saved check-in', () => {
+    it('is not a failure when nothing was saved', async () => {
+      const { result } = await renderHook(() => useSafeCheckIn());
+      await waitFor(() => expect(result.current.isRestored).toBe(true));
+      expect(result.current.restoreFailed).toBe(false);
+    });
+
+    it('reports a failure when the saved check-in cannot be read', async () => {
+      (secureStorage.getItem as jest.Mock).mockRejectedValue(new Error('keystore locked'));
+      const { result } = await renderHook(() => useSafeCheckIn());
+      await waitFor(() => expect(result.current.isRestored).toBe(true));
+      expect(result.current.restoreFailed).toBe(true);
+      expect(result.current.isActive).toBe(false);
+    });
+
+    it('reports a failure when the saved check-in is corrupt', async () => {
+      jest.spyOn(console, 'error').mockImplementation();
+      store.set(KEY, '{not json');
+      const { result } = await renderHook(() => useSafeCheckIn());
+      await waitFor(() => expect(result.current.isRestored).toBe(true));
+      expect(result.current.restoreFailed).toBe(true);
+    });
+  });
+});

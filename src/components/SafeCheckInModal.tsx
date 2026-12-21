@@ -26,7 +26,8 @@ import { WatchdogSection } from './safe-check-in/WatchdogSection';
 interface SafeCheckInModalProps {
   visible: boolean;
   onClose: () => void;
-  onStartCheckIn?: (data: { destination: string; durationMinutes: number; notifyContacts: boolean }) => void;
+  /** Resolves to a message when the check-in did not start; the form then stays open. */
+  onStartCheckIn?: (data: { destination: string; durationMinutes: number; notifyContacts: boolean }) => Promise<string | null | void> | void;
   initialSession?: { destination: string; notifyContacts: boolean } | null;
   /** Values Mike prepared. They only fill the form; the user presses Start. */
   prefill?: { destination: string; minutes: number | null } | null;
@@ -49,9 +50,12 @@ export const SafeCheckInModal = ({
   const [customMinutes, setCustomMinutes] = useState(90);
   const [pickerMode, setPickerMode] = useState<'date' | 'time' | 'datetime' | null>(null);
   const [tempDate, setTempDate] = useState<Date>(new Date());
+  const [startError, setStartError] = useState<string | null>(null);
+  const startingRef = React.useRef(false);
 
   useEffect(() => {
     if (visible) {
+      setStartError(null);
       if (prefill) {
         const form = toCheckInForm(prefill);
         setDestination(form.destination);
@@ -97,14 +101,25 @@ export const SafeCheckInModal = ({
   const formattedDuration = useMemo(() => formatDurationVerbose(effectiveMinutes), [effectiveMinutes]);
   const deadlineStr = useMemo(() => formatArrivalDeadline(effectiveMinutes), [effectiveMinutes]);
 
-  const handleStart = useCallback(() => {
-    if (!isFormValid) return;
-    onStartCheckIn?.({
-      destination: destination.trim(),
-      durationMinutes: effectiveMinutes,
-      notifyContacts: true,
-    });
-    onClose();
+  const handleStart = useCallback(async () => {
+    if (!isFormValid || startingRef.current) return;
+    startingRef.current = true;
+    setStartError(null);
+    try {
+      const failure = await onStartCheckIn?.({
+        destination: destination.trim(),
+        durationMinutes: effectiveMinutes,
+        notifyContacts: true,
+      });
+      if (typeof failure === 'string') {
+        // Keep the form open with its values so the user can try again.
+        setStartError(failure);
+        return;
+      }
+      onClose();
+    } finally {
+      startingRef.current = false;
+    }
   }, [isFormValid, destination, effectiveMinutes, onStartCheckIn, onClose]);
 
   const adjustCustom = useCallback((delta: number) => {
@@ -248,6 +263,11 @@ export const SafeCheckInModal = ({
                 {destination.trim().length === 0
                   ? '📍 Enter a destination to continue'
                   : '⏱ Select or set an expected duration'}
+              </Text>
+            )}
+            {!!startError && (
+              <Text style={[styles.keepOpenNotice, { color: colors.status.alertText }]} accessibilityRole="alert">
+                {startError}
               </Text>
             )}
             {!!prefill && (

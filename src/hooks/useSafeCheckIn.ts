@@ -51,7 +51,9 @@ async function scheduleCheckInNotifications(session: CheckInSession) {
   const deadlineDate = new Date(session.deadlineAt);               // T+0
   const contactAlertAt = new Date(session.deadlineAt + 5 * 60 * 1000); // T+5 min
 
-  const ids: { reminderNotifId?: string; deadlineNotifId?: string; contactAlertNotifId?: string } = {};
+  // Each id is written onto the session as soon as it exists, so a failure
+  // part-way still leaves the caller able to cancel what was scheduled.
+  const ids = session;
 
   // Only schedule the T-5 reminder if the deadline is more than 6 mins away
   if (reminderAt.getTime() - Date.now() > 60 * 1000) {
@@ -136,6 +138,8 @@ export function useSafeCheckIn() {
   const tickRef = useRef<ReturnType<typeof setInterval> | null>(null);
   // True once the saved session has been looked up, so callers know whether "no session" is real.
   const [isRestored, setIsRestored] = useState(false);
+  // True when a saved check-in exists but could not be read, so "no session" may not be true.
+  const [restoreFailed, setRestoreFailed] = useState(false);
   // The session a new one would replace, readable without re-creating startCheckIn.
   const sessionRef = useRef<CheckInSession | null>(null);
   sessionRef.current = session;
@@ -159,7 +163,11 @@ export function useSafeCheckIn() {
         }
       } catch (e: unknown) {
         console.error('[useSafeCheckIn] Failed to parse restored session:', e);
+        setRestoreFailed(true);
       }
+    }).catch((e: unknown) => {
+      console.warn('[useSafeCheckIn] Failed to read saved session:', e);
+      setRestoreFailed(true);
     }).finally(() => setIsRestored(true));
   }, []);
 
@@ -229,12 +237,13 @@ export function useSafeCheckIn() {
         console.warn('[SafeCheckIn] notifyCheckInMissed failed:', err);
         return false;
       });
-      if (!sent || cancelled) return;
+      // Another check-in may have taken over while the alert was in flight.
+      if (!sent || cancelled || sessionRef.current?.startedAt !== session.startedAt) return;
 
       const marked = { ...session, contactsAlerted: true };
       try {
         await secureStorage.setItem(STORAGE_KEY, JSON.stringify(marked));
-        if (!cancelled) setSession(marked);
+        if (!cancelled && sessionRef.current?.startedAt === session.startedAt) setSession(marked);
       } catch (err) {
         console.warn('[SafeCheckIn] Failed to persist contactsAlerted:', err);
       }
@@ -270,29 +279,33 @@ export function useSafeCheckIn() {
       deadlineAt: now + data.durationMinutes * 60 * 1000,
     };
 
-    // Schedule notifications and persist all three IDs so every scheduled
-    // notification can be cancelled if the user confirms safe early.
-    const notifIds = await scheduleCheckInNotifications(newSession);
-    newSession.reminderNotifId = notifIds.reminderNotifId;
-    newSession.deadlineNotifId = notifIds.deadlineNotifId;
-    newSession.contactAlertNotifId = notifIds.contactAlertNotifId;
+    // Schedule notifications (their ids are written onto newSession) and
+    // persist them so every one can be cancelled if the user confirms safe early.
+    // If anything fails, drop what this attempt scheduled and leave any
+    // running check-in, its storage and its notifications exactly as they were.
+    try {
+      await scheduleCheckInNotifications(newSession);
+      await secureStorage.setItem(STORAGE_KEY, JSON.stringify(newSession));
+    } catch (err) {
+      await cancelCheckInNotifications(newSession);
+      throw err;
+    }
 
-    // Persist so it survives an app restart
-    await secureStorage.setItem(STORAGE_KEY, JSON.stringify(newSession));
-
-    // Starting over an existing session: its notifications must not outlive it.
+    // The new session becomes current BEFORE the old one's notifications are
+    // cancelled, so nothing still running for the old one can overwrite it.
     const previous = sessionRef.current;
     sessionRef.current = newSession;
-    if (previous) await cancelCheckInNotifications(previous);
-
     setSession(newSession);
     setIsExpired(false);
+    if (previous) await cancelCheckInNotifications(previous);
   }, []);
 
   // ── Confirm safe — cancel the session & notifications ──────────
   const confirmSafe = useCallback(async () => {
     if (session) {
       await cancelCheckInNotifications(session);
+      // A newer check-in may have replaced this one meanwhile; leave it alone.
+      if (sessionRef.current?.startedAt !== session.startedAt) return;
       await secureStorage.removeItem(STORAGE_KEY);
     }
     setSession(null);
@@ -303,6 +316,7 @@ export function useSafeCheckIn() {
   const cancelCheckIn = useCallback(async () => {
     if (session) {
       await cancelCheckInNotifications(session);
+      if (sessionRef.current?.startedAt !== session.startedAt) return;
       await secureStorage.removeItem(STORAGE_KEY);
     }
     setSession(null);
@@ -318,5 +332,6 @@ export function useSafeCheckIn() {
     cancelCheckIn,
     isActive: !!session,
     isRestored,
-  }), [session, isRestored, timeLeftStr, isExpired, startCheckIn, confirmSafe, cancelCheckIn]);
+    restoreFailed,
+  }), [session, isRestored, restoreFailed, timeLeftStr, isExpired, startCheckIn, confirmSafe, cancelCheckIn]);
 }

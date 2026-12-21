@@ -20,6 +20,9 @@ export const getPhoneLookupFormats = (raw: string): string[] => {
   return [...new Set([e164, withoutPlus, digits, ...(localZero ? [localZero] : [])])];
 };
 
+/** The relationships the add-contact form offers. */
+export const CONTACT_RELATIONSHIPS = ['Parent', 'Sibling', 'Spouse', 'Friend', 'Colleague', 'Other'];
+
 export const isValidPhone = (raw: string): boolean => {
   const digits = raw.replace(/\D/g, '');
   if (digits.startsWith('234')) return digits.length === 13;

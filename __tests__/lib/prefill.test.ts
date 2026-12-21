@@ -45,6 +45,13 @@ describe('prefill store', () => {
     expect(takePrefill('checkIn')).toEqual({ destination: 'Home', minutes: 30 });
   });
 
+  it('treats a value stamped in the future (clock moved back) as expired', () => {
+    const now = jest.spyOn(Date, 'now').mockReturnValue(1_000_000);
+    setPrefill('checkIn', { destination: 'Home', minutes: 30 });
+    now.mockReturnValue(1_000_000 - 5000);
+    expect(takePrefill('checkIn')).toBeNull();
+  });
+
   it('keeps only the latest value when set twice', () => {
     setPrefill('contact', CONTACT);
     setPrefill('contact', { ...CONTACT, name: 'Bola' });
@@ -89,11 +96,29 @@ describe('toContactForm', () => {
     expect(toContactForm({ name: '  Ada ', phone: ' 08012345678 ', relationship: ' Friend ' })).toEqual(CONTACT);
   });
 
-  it('cuts over-long values to the limits', () => {
-    const form = toContactForm({ name: 'a'.repeat(500), phone: '0'.repeat(500), relationship: 'r'.repeat(500) });
-    expect(form.name).toHaveLength(100);
-    expect(form.phone).toHaveLength(20);
-    expect(form.relationship).toHaveLength(50);
+  it('cuts an over-long name to the limit', () => {
+    expect(toContactForm({ name: 'a'.repeat(500), phone: '', relationship: '' }).name).toHaveLength(100);
+  });
+
+  it('never shortens a phone number: it could turn an invalid number into a different valid one', () => {
+    const typed = '+234 (0) 801 234 5678';
+    expect(toContactForm({ name: 'Ada', phone: typed, relationship: '' }).phone).toBe(typed);
+    const forty = '0'.repeat(40);
+    expect(toContactForm({ name: 'Ada', phone: forty, relationship: '' }).phone).toBe(forty);
+  });
+
+  it('leaves the phone field empty beyond 40 characters', () => {
+    expect(toContactForm({ name: 'Ada', phone: '0'.repeat(41), relationship: '' }).phone).toBe('');
+  });
+
+  it('keeps a relationship from the form list, in the form own spelling', () => {
+    expect(toContactForm({ name: 'Ada', phone: '', relationship: ' friend ' }).relationship).toBe('Friend');
+    expect(toContactForm({ name: 'Ada', phone: '', relationship: 'Colleague' }).relationship).toBe('Colleague');
+  });
+
+  it('drops a relationship that is not on the form list, so the user picks one', () => {
+    expect(toContactForm({ name: 'Ada', phone: '', relationship: 'Aunt' }).relationship).toBe('');
+    expect(toContactForm({ name: 'Ada', phone: '', relationship: 'r'.repeat(500) }).relationship).toBe('');
   });
 
   it('flattens line breaks and control characters', () => {

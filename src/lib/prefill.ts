@@ -6,6 +6,7 @@
  * Values come from an AI reply, so they are untrusted. They live in this
  * module's memory only: never in a route parameter, a URL, a log or storage.
  */
+import { CONTACT_RELATIONSHIPS } from '../utils/contactUtils';
 import type { IncidentType } from '../components/report/IncidentTypeSelection';
 
 export interface PrefillMap {
@@ -32,7 +33,10 @@ export function setPrefill<K extends Target>(target: K, value: PrefillMap[K]): v
 export function takePrefill<K extends Target>(target: K): PrefillMap[K] | null {
   const entry = store.get(target);
   store.delete(target);
-  if (!entry || Date.now() - entry.at > MAX_AGE_MS) return null;
+  if (!entry) return null;
+  const age = Date.now() - entry.at;
+  // A negative age means the clock moved back; that cannot be trusted either.
+  if (age < 0 || age > MAX_AGE_MS) return null;
   return entry.value as PrefillMap[K];
 }
 
@@ -53,8 +57,8 @@ export function onPrefill(target: Target, listener: () => void): () => void {
 // ── Cleaning values from an AI reply ─────────────────────────────
 
 export const MAX_CONTACT_NAME = 100;
-export const MAX_CONTACT_PHONE = 20;
-export const MAX_CONTACT_RELATIONSHIP = 50;
+/** A phone number is never cut short (that could make a different valid number); past this it is left empty. */
+export const MAX_CONTACT_PHONE = 40;
 export const MAX_DESTINATION = 100;
 /** What the check-in modal's custom duration allows. */
 export const MIN_CHECK_IN_MINUTES = 1;
@@ -66,12 +70,26 @@ function clean(value: unknown, max: number): string {
   return value.replace(/[\u0000-\u001F\u007F]+/g, ' ').trim().slice(0, max).trim();
 }
 
-/** Trimmed and length-limited. A bad phone number stays as given so the user can correct it. */
+function cleanPhone(value: unknown): string {
+  const phone = clean(value, Number.MAX_SAFE_INTEGER);
+  return phone.length > MAX_CONTACT_PHONE ? '' : phone;
+}
+
+function cleanRelationship(value: unknown): string {
+  const wanted = clean(value, 50).toLowerCase();
+  return CONTACT_RELATIONSHIPS.find((rel) => rel.toLowerCase() === wanted) ?? '';
+}
+
+/**
+ * Trimmed and length-limited. A bad phone number stays as given so the user
+ * can correct it. A relationship the form does not offer is dropped, so the
+ * user picks one instead of saving a value they never saw.
+ */
 export function toContactForm(value: PrefillMap['contact']) {
   return {
     name: clean(value?.name, MAX_CONTACT_NAME),
-    phone: clean(value?.phone, MAX_CONTACT_PHONE),
-    relationship: clean(value?.relationship, MAX_CONTACT_RELATIONSHIP),
+    phone: cleanPhone(value?.phone),
+    relationship: cleanRelationship(value?.relationship),
   };
 }
 

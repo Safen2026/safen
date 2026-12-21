@@ -24,6 +24,8 @@ import { AddEditContactSheet, FormData, EMPTY_FORM } from '../../src/components/
 import { DeleteContactModal } from '../../src/components/contacts/DeleteContactModal';
 
 const MAX_CONTACTS = 5;
+/** How long a waiting add form holds for the contact count before it gives up and opens. */
+const COUNT_WAIT_MS = 5000;
 
 export default function ContactsScreen() {
   const { colors } = useTheme();
@@ -80,9 +82,15 @@ export default function ContactsScreen() {
   });
 
   // An add-form request (the openAdd route, or a contact Mike prepared) waits
-  // here until contacts have loaded, so the limit check sees the real count.
+  // here until the count of contacts is known: from a cache that has data, from
+  // the first finished fetch (even a failed one), or after a few seconds so an
+  // offline user is not stuck. `loading` alone is not enough, because it turns
+  // false after an EMPTY cache read, before the network has answered.
   const [pendingAdd, setPendingAdd] = useState<FormData | null>(null);
+  const [firstFetchDone, setFirstFetchDone] = useState(false);
+  const [waitedLongEnough, setWaitedLongEnough] = useState(false);
   const isFocusedRef = useRef(false);
+  const [isFocused, setIsFocused] = useState(false);
 
   const takeContactPrefill = useCallback(() => {
     const prefill = takePrefill('contact');
@@ -92,13 +100,19 @@ export default function ContactsScreen() {
   useFocusEffect(
     useCallback(() => {
       isFocusedRef.current = true;
-      fetchContacts();
+      setIsFocused(true);
+      Promise.resolve(fetchContacts())
+        .catch(() => {})
+        .finally(() => setFirstFetchDone(true));
       if (openAdd === 'true') {
         setPendingAdd(EMPTY_FORM);
         router.setParams({ openAdd: undefined });
       }
       takeContactPrefill();
-      return () => { isFocusedRef.current = false; };
+      return () => {
+        isFocusedRef.current = false;
+        setIsFocused(false);
+      };
     }, [fetchContacts, openAdd, router, takeContactPrefill])
   );
 
@@ -120,13 +134,25 @@ export default function ContactsScreen() {
 
   const openAddSheet = useCallback(() => openAddWith(EMPTY_FORM), [openAddWith]);
 
+  const countKnown = !loading && (firstFetchDone || waitedLongEnough || contacts.length > 0);
+
   useEffect(() => {
-    if (!pendingAdd || loading) return;
+    if (!pendingAdd || countKnown) return;
+    const timer = setTimeout(() => setWaitedLongEnough(true), COUNT_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [pendingAdd, countKnown]);
+
+  useEffect(() => {
+    // Only while this tab is on screen: a waiting form never opens over another tab.
+    if (!pendingAdd || !countKnown || !isFocused) return;
     setPendingAdd(null);
     // A form the user already has open is never replaced.
-    if (sheetVisible) return;
+    if (sheetVisible) {
+      showToast({ title: 'Finish this form first, then ask Mike again.', icon: 'information-circle' });
+      return;
+    }
     openAddWith(pendingAdd);
-  }, [pendingAdd, loading, sheetVisible, openAddWith]);
+  }, [pendingAdd, countKnown, isFocused, sheetVisible, openAddWith]);
 
   const openEditSheet = useCallback((contact: Contact) => {
     setSelectedContact(null);
@@ -147,7 +173,7 @@ export default function ContactsScreen() {
       `This number isn't registered on Safen yet. You can still save them — they'll be automatically verified once they join the app. Save anyway?`,
       [
         { text: 'Cancel', style: 'cancel' },
-        { text: 'Save Anyway', onPress: () => persistContact(form, false, null) },
+        { text: 'Save Anyway', onPress: () => persistContactRef.current(form, false, null) },
       ]
     );
   }, []);
@@ -204,6 +230,18 @@ export default function ContactsScreen() {
         if (error) { customAlert('Error', error.message); return; }
         newContactId = existing.id;
       } else {
+        // The list on screen can be stale (cache, slow network, another device),
+        // so the real count is checked just before a NEW contact is saved.
+        const { count } = await supabase
+          .from('emergency_contacts')
+          .select('id', { count: 'exact', head: true })
+          .eq('user_id', user.id);
+        if (typeof count === 'number' && count >= MAX_CONTACTS) {
+          setSaving(false);
+          customAlert('Limit Reached', `You can only add up to ${MAX_CONTACTS} emergency contacts.`);
+          return;
+        }
+
         const { data: newContact, error } = await supabase
           .from('emergency_contacts')
           .insert({ ...payload, user_id: user.id, status: 'pending' })
@@ -238,13 +276,19 @@ export default function ContactsScreen() {
     }
   };
 
+  // handleNotOnAppConfirm and handleSaveContact are created once, so they must
+  // call the CURRENT persistContact: the first render's copy still thinks no
+  // contact is being edited, which sent every edit down the "new contact" path.
+  const persistContactRef = useRef(persistContact);
+  persistContactRef.current = persistContact;
+
   const handleSaveContact = useCallback(async (form: FormData, resolvedStatus: 'on_app' | 'not_on_app', contactUserId: string | null) => {
     const errorMsg = validateForm(form);
     if (errorMsg) {
       customAlert('Missing Info', errorMsg);
       return;
     }
-    await persistContact(form, resolvedStatus === 'on_app', contactUserId);
+    await persistContactRef.current(form, resolvedStatus === 'on_app', contactUserId);
   }, [validateForm]);
 
   const handleDeleteConfirm = useCallback(async () => {

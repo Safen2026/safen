@@ -17,6 +17,7 @@ import { PermissionWarningBanner } from '../../src/components/PermissionWarningB
 import { CommunityAlertBanner } from '../../src/components/CommunityAlertBanner';
 import { onPrefill, takePrefill, toCheckInForm } from '../../src/lib/prefill';
 import { customAlert } from '../../src/utils/customAlert';
+import { showToast } from '../../src/utils/toast';
 
 type CheckInPrefill = { destination: string; minutes: number };
 
@@ -31,6 +32,7 @@ export default function HomeScreen() {
     isExpired,
     isActive,
     isRestored,
+    restoreFailed,
     startCheckIn,
     confirmSafe,
     cancelCheckIn,
@@ -52,6 +54,7 @@ export default function HomeScreen() {
   const [pendingCheckIn, setPendingCheckIn] = useState<CheckInPrefill | null>(null);
   const [checkInPrefill, setCheckInPrefill] = useState<CheckInPrefill | null>(null);
   const isFocusedRef = useRef(false);
+  const [isFocused, setIsFocused] = useState(false);
 
   const takeCheckInPrefill = useCallback(() => {
     const prefill = takePrefill('checkIn');
@@ -61,8 +64,12 @@ export default function HomeScreen() {
   useFocusEffect(
     useCallback(() => {
       isFocusedRef.current = true;
+      setIsFocused(true);
       takeCheckInPrefill();
-      return () => { isFocusedRef.current = false; };
+      return () => {
+        isFocusedRef.current = false;
+        setIsFocused(false);
+      };
     }, [takeCheckInPrefill])
   );
 
@@ -73,15 +80,20 @@ export default function HomeScreen() {
   );
 
   useEffect(() => {
-    if (!pendingCheckIn || !isRestored) return;
+    // Only while Home is on screen: a waiting form never opens over another tab.
+    if (!pendingCheckIn || !isRestored || !isFocused) return;
     setPendingCheckIn(null);
     // A form the user already has open is never replaced.
-    if (checkInModalVisible) return;
+    if (checkInModalVisible) {
+      showToast({ title: 'Finish this form first, then ask Mike again.', icon: 'information-circle' });
+      return;
+    }
     const open = () => {
       setCheckInPrefill(pendingCheckIn);
       setCheckInModalVisible(true);
     };
-    if (!isActive) {
+    // A saved check-in that could not be read may still exist, so it counts as running.
+    if (!isActive && !restoreFailed) {
       open();
       return;
     }
@@ -94,7 +106,18 @@ export default function HomeScreen() {
         { text: 'Replace', onPress: open },
       ]
     );
-  }, [pendingCheckIn, isRestored, isActive, checkInModalVisible]);
+  }, [pendingCheckIn, isRestored, isFocused, isActive, restoreFailed, checkInModalVisible]);
+
+  // Resolves to null when the check-in started, or the message to show when it did not.
+  // A failed start leaves any earlier check-in exactly as it was.
+  const handleStartCheckIn = useCallback(async (data: { destination: string; durationMinutes: number; notifyContacts: boolean }) => {
+    try {
+      await startCheckIn(data);
+      return null;
+    } catch {
+      return `Your check-in did not start. Please try again.${isActive ? ' Your earlier check-in is still on.' : ''}`;
+    }
+  }, [startCheckIn, isActive]);
   const handleOpenSafetyGuidelines = useCallback(() => router.push('/safety-guidelines'), [router]);
 
   // Memoize activeCheckIn so SafeCheckInCard's React.memo actually works.
@@ -189,7 +212,7 @@ export default function HomeScreen() {
       <SafeCheckInModal
         visible={checkInModalVisible}
         onClose={closeCheckInModal}
-        onStartCheckIn={startCheckIn}
+        onStartCheckIn={handleStartCheckIn}
         initialSession={checkInPrefill ? null : initialSession}
         prefill={checkInPrefill}
       />

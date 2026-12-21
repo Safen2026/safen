@@ -6,7 +6,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { supabase } from '../../lib/supabase';
-import { isValidPhone, getPhoneLookupFormats } from '../../utils/contactUtils';
+import { isValidPhone, getPhoneLookupFormats, CONTACT_RELATIONSHIPS as RELATIONSHIPS } from '../../utils/contactUtils';
 import type { ThemeColors } from '../../constants/Theme';
 import { Contact } from '../ContactDetailsModal';
 
@@ -17,7 +17,6 @@ export type FormData = {
 };
 
 export const EMPTY_FORM: FormData = { name: '', phone: '', relationship: '' };
-const RELATIONSHIPS = ['Parent', 'Sibling', 'Spouse', 'Friend', 'Colleague', 'Other'];
 
 interface AddEditContactSheetProps {
   visible: boolean;
