@@ -15,9 +15,11 @@ const reply = (over: Record<string, unknown> = {}): ProviderResult => ({
   }),
   usage: { input: 10, output: 5 },
 });
-const failed = (error: ProviderResult["error"]): ProviderResult => ({
-  ok: false, raw: "", error, usage: { input: 3, output: 0 },
+const failed = (error: ProviderResult["error"], input = 0): ProviderResult => ({
+  ok: false, raw: "", error, usage: { input, output: 0 },
 });
+const never = <T>() => new Promise<T>(() => {});
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const UPDATES: UpdatesResult = {
   local: [], national: [], areaKnown: true, nearbySearched: true,
   newsAreaUpdatedAt: null, positionUpdatedAt: null,
@@ -199,16 +201,17 @@ Deno.test("if the second call fails, the first text is returned with the updates
   const { d, log } = deps([reply({ text: "I will look.", wants_updates: true }), failed("http")]);
   const out = await chat(ask1, d);
   assertEquals(out.status, "ok");
-  assertEquals(out.text, "I will look.");
+  assert(out.text.startsWith("I will look."));
+  assert(out.text.endsWith("I found no recent updates. That doesn't mean there is no danger."));
   assertEquals(out.updates, UPDATES);
-  assertEquals(log.finish[0][2], { input: 13, output: 5 });
+  assertEquals(log.finish[0][2], { input: 10, output: 5 });
 });
 
 Deno.test("if the second reply is invalid JSON, the first text is returned with the updates", async () => {
   const { d } = deps([reply({ text: "I will look.", wants_updates: true }),
     { ok: true, raw: "not json", usage: { input: 1, output: 1 } }]);
   const out = await chat(ask1, d);
-  assertEquals(out.text, "I will look.");
+  assert(out.text.startsWith("I will look."));
   assertEquals(out.updates, UPDATES);
 });
 
@@ -237,23 +240,49 @@ Deno.test("danger in the second reply makes the final response danger, with SOS 
   assertEquals(out.updates, UPDATES);
 });
 
-Deno.test("a failed provider gives unavailable, the cards, and finish unavailable", async () => {
-  const { d, log } = deps([failed("timeout")]);
+Deno.test("a provider error with no tokens gives unavailable, the cards, finish unavailable and an uncounted remaining", async () => {
+  const { d, log } = deps([failed("http")]);
   const out = await chat(ask1, d);
   assertEquals(out.status, "unavailable");
   assertEquals(out.text, "Mike can't reply right now. If you're in danger, call 112 or swipe SOS.");
   assertEquals(out.immediate_danger, false);
   assertEquals(out.actions, CARDS);
-  assertEquals(out.remaining, 39);
+  assertEquals(out.remaining, 40); // the SQL does not count an `unavailable` message
   assertEquals(log.finish[0][1], "unavailable");
-  assertEquals(log.finish[0][2], { input: 3, output: 0 });
 });
 
-Deno.test("invalid JSON gives unavailable and finish unavailable", async () => {
+for (const error of ["http", "network", "rate_limited"] as const) {
+  Deno.test(`a ${error} error with no tokens is recorded as unavailable`, async () => {
+    const { d, log } = deps([failed(error)]);
+    await chat(ask1, d);
+    assertEquals(log.finish[0][1], "unavailable");
+  });
+}
+
+for (const error of ["truncated", "empty", "timeout"] as const) {
+  Deno.test(`a ${error} error may have been paid for, so it is recorded as failed and counted`, async () => {
+    const { d, log } = deps([failed(error)]);
+    const out = await chat(ask1, d);
+    assertEquals(out.status, "unavailable");
+    assertEquals(out.actions, CARDS);
+    assertEquals(log.finish[0][1], "failed");
+    assertEquals(out.remaining, 39);
+  });
+}
+
+Deno.test("any provider error that used tokens is recorded as failed", async () => {
+  const { d, log } = deps([failed("http", 7)]);
+  await chat(ask1, d);
+  assertEquals(log.finish[0][1], "failed");
+  assertEquals(log.finish[0][2], { input: 7, output: 0 });
+});
+
+Deno.test("an unparseable reply gives unavailable, but is recorded as failed because it was paid for", async () => {
   const { d, log } = deps([{ ok: true, raw: "{nope", usage: { input: 4, output: 2 } }]);
   const out = await chat(ask1, d);
   assertEquals(out.status, "unavailable");
-  assertEquals(log.finish[0][1], "unavailable");
+  assertEquals(out.remaining, 39);
+  assertEquals(log.finish[0][1], "failed");
 });
 
 Deno.test("a refusal returns the fixed reply with the cards", async () => {
@@ -357,11 +386,13 @@ function req(body: unknown, headers: Record<string, string> = { Authorization: "
   });
 }
 function reqDeps(over: Partial<RequestDeps> = {}) {
-  const seen: { userId?: string }[] = [];
+  const seen: { userId?: string; jwt?: string }[] = [];
   const base = deps([reply({ text: "Hi." })]);
   const d: RequestDeps = {
-    verifyUser: (jwt) => Promise.resolve(jwt === "tok" ? "user-1" : null),
-    forUser: (userId) => { seen.push({ userId }); return base.d; },
+    verifyUser: (jwt) => Promise.resolve(
+      jwt === "tok" ? { ok: true as const, userId: "user-1" } : { ok: false as const, reason: "invalid" as const },
+    ),
+    forUser: (userId, jwt) => { seen.push({ userId, jwt }); return base.d; },
     ...over,
   };
   return { d, seen, base };
@@ -412,7 +443,7 @@ Deno.test("the user id comes from the verified token, not the body", async () =>
     user_id: "attacker", userId: "attacker", messages: [{ role: "user", text: "hi" }],
   }), d);
   assertEquals(res.status, 200);
-  assertEquals(seen, [{ userId: "user-1" }]);
+  assertEquals(seen, [{ userId: "user-1", jwt: "tok" }]);
   const body = await res.json();
   assertEquals(body.status, "ok");
   assertEquals(body.text, "Hi.");
@@ -431,4 +462,155 @@ Deno.test("an unexpected error gives a generic 500 with no detail", async () => 
   const res = await handleRequest(req({ messages: [{ role: "user", text: "hi" }] }), d);
   assertEquals(res.status, 500);
   assertEquals(await res.json(), { error: "internal" });
+});
+
+Deno.test("an auth outage gives 503 with a generic body, a bad token gives 401", async () => {
+  const { d, seen } = reqDeps({ verifyUser: () => Promise.resolve({ ok: false, reason: "unavailable" }) });
+  const res = await handleRequest(req({ messages: [{ role: "user", text: "hi" }] }), d);
+  assertEquals(res.status, 503);
+  assertEquals(await res.json(), { error: "unavailable" });
+  assertEquals(seen.length, 0);
+});
+
+// ── time budget ──────────────────────────────────────────────────────────────
+
+Deno.test("an ask that ignores its signal is cut off at the budget and recorded as failed", async () => {
+  const { d, log } = deps([() => never<ProviderResult>()]);
+  const t = Date.now();
+  const out = await chat(ask1, d, 60);
+  assert(Date.now() - t < 500);
+  assertEquals(out.status, "unavailable");
+  assertEquals(out.actions, CARDS);
+  assertEquals(log.finish[0][1], "failed");
+});
+
+Deno.test("a hanging access check gives unavailable with the cards, and nothing else runs", async () => {
+  const { d, log } = deps([], { hasAccess: () => never<boolean>() });
+  const t = Date.now();
+  const out = await chat(ask1, d, 60);
+  assert(Date.now() - t < 500);
+  assertEquals(out.status, "unavailable");
+  assertEquals(out.actions, CARDS);
+  assertEquals(log.claims, 0);
+  assertEquals(log.asks.length, 0);
+});
+
+Deno.test("a hanging claim gives unavailable with the cards and no model call", async () => {
+  const { d, log } = deps([], { claim: () => never() });
+  const t = Date.now();
+  const out = await chat(ask1, d, 60);
+  assert(Date.now() - t < 500);
+  assertEquals(out.status, "unavailable");
+  assertEquals(out.actions, CARDS);
+  assertEquals(log.asks.length, 0);
+});
+
+Deno.test("a claim that finishes after the deadline is finished as unavailable, without delaying the reply", async () => {
+  const { d, log } = deps([], {
+    claim: () => sleep(120).then(() => ({ allowed: true, remaining: 39, usageId: "late" })),
+  });
+  const t = Date.now();
+  const out = await chat(ask1, d, 40);
+  assert(Date.now() - t < 110);
+  assertEquals(out.status, "unavailable");
+  assertEquals(log.asks.length, 0);
+  await sleep(200);
+  assertEquals(log.finish.length, 1);
+  assertEquals(log.finish[0][0], "late");
+  assertEquals(log.finish[0][1], "unavailable");
+});
+
+Deno.test("access and claim that reject or throw are handled without an unhandled rejection", async () => {
+  const { d } = deps([], { hasAccess: () => { throw new Error("sync"); } });
+  assertEquals((await chat(ask1, d)).status, "unavailable");
+  const two = deps([], { claim: () => { throw new Error("sync"); } });
+  assertEquals((await chat(ask1, two.d)).status, "unavailable");
+  const three = deps([() => { throw new Error("sync"); }]);
+  assertEquals((await chat(ask1, three.d)).status, "unavailable");
+});
+
+Deno.test("a second call that times out returns the first text with the updates, recorded as ok", async () => {
+  const { d, log } = deps([reply({ text: "I will look.", wants_updates: true }), () => never<ProviderResult>()]);
+  const t = Date.now();
+  const out = await chat(ask1, d, 80);
+  assert(Date.now() - t < 500);
+  assertEquals(out.status, "ok");
+  assert(out.text.startsWith("I will look."));
+  assertEquals(out.updates, UPDATES);
+  assertEquals(log.finish[0][1], "ok");
+});
+
+Deno.test("the danger wait for updates is the lesser of 2 seconds and the time left", async () => {
+  const { d } = deps([reply({ immediate_danger: true, wants_updates: true })], {
+    updates: () => sleep(300).then(() => UPDATES),
+  });
+  const t = Date.now();
+  const out = await chat(ask1, d, 50); // default danger wait is 2 s, but only ~50 ms are left
+  assert(Date.now() - t < 250);
+  assertEquals(out.updates, null);
+  await sleep(350);
+});
+
+// ── second reply details ─────────────────────────────────────────────────────
+
+Deno.test("a second call that fails with no updates says so, with a fixed sentence", async () => {
+  const { d } = deps([reply({ text: "I will look.", wants_updates: true }), failed("http")]);
+  const out = await chat(ask1, d);
+  assertEquals(out.text, "I will look.\n\nI found no recent updates. That doesn't mean there is no danger.");
+});
+
+Deno.test("a second call that fails when nearby reports were not searched says that instead", async () => {
+  const { d } = deps([reply({ text: "I will look.", wants_updates: true }), failed("http")], {
+    updates: () => Promise.resolve({ ...UPDATES, nearbySearched: false }),
+  });
+  const out = await chat(ask1, d);
+  assertEquals(
+    out.text,
+    "I will look.\n\nI couldn't check nearby reports without a recent location. That doesn't mean there is no danger.",
+  );
+});
+
+Deno.test("a second call that fails with updates present adds no sentence", async () => {
+  const item = {
+    id: "a", kind: "news" as const, headline: "H", summary: "s", category: "fire", severity: "info",
+    occurred_at: "2026-12-21T10:00:00Z", source_label: "Punch", source_url: null, scope: "state" as const,
+  };
+  const { d } = deps([reply({ text: "I will look.", wants_updates: true }), failed("http")], {
+    updates: () => Promise.resolve({ ...UPDATES, local: [item] }),
+  });
+  assertEquals((await chat(ask1, d)).text, "I will look.");
+});
+
+const act = (screen: string) => ({ type: "open_screen", screen });
+const open = (screen: string): MikeAction => ({ type: "open_screen", screen } as MikeAction);
+
+Deno.test("a second reply with no actions or topic keeps the first reply's", async () => {
+  const { d } = deps([
+    reply({ wants_updates: true, actions: [act("contacts")], guidance_topic: "robbery" }),
+    reply({ text: "Done.", actions: [], guidance_topic: null }),
+  ]);
+  const out = await chat(ask1, d);
+  assertEquals(out.actions, [open("contacts")]);
+  assertEquals(out.guidance_topic, "robbery");
+});
+
+Deno.test("with actions in both, the second's come first, then the first's that are not duplicates, up to 3", async () => {
+  const { d } = deps([
+    reply({ wants_updates: true, actions: [act("contacts"), act("report"), act("updates")] }),
+    reply({ text: "Done.", actions: [act("report"), act("helplines")], guidance_topic: "fire" }),
+  ]);
+  const out = await chat(ask1, d);
+  assertEquals(out.actions, [open("report"), open("helplines"), open("contacts")]);
+  assertEquals(out.guidance_topic, "fire");
+});
+
+Deno.test("SOS and 112 always win the merge", async () => {
+  const { d } = deps([
+    reply({ wants_updates: true, actions: [act("contacts"), act("report"), act("updates")] }),
+    reply({ text: "Press SOS.", immediate_danger: true, actions: [act("helplines"), act("permissions")] }),
+  ]);
+  const out = await chat(ask1, d);
+  assertEquals(out.actions.length, 3);
+  assertEquals(out.actions.slice(0, 2), CARDS);
+  assertEquals(out.immediate_danger, true);
 });

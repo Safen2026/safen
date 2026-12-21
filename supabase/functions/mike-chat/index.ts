@@ -5,7 +5,7 @@
 
 import type Anthropic from "npm:@anthropic-ai/sdk@^0.120.0";
 import {
-  applyDangerGuard, type ChatMessage, type GuidanceTopic, type MikeAction, type ModelReply,
+  applyDangerGuard, type ChatMessage, type GuidanceTopic, MAX_ACTIONS, type MikeAction, type ModelReply,
   parseReply, parseRequest,
 } from "./contract.ts";
 import { buildUpdatesMessage } from "./prompt.ts";
@@ -53,6 +53,9 @@ const TEXT = {
   disabled: "Mike isn't available yet. SOS, 112 and quick help still work.",
   refused: "I can't help with that. If you're in danger, call 112 or swipe SOS.",
   updatesFailed: "I couldn't load the updates just now. That doesn't mean there is no danger.",
+  noUpdates: "I found no recent updates. That doesn't mean there is no danger.",
+  noNearbyCheck:
+    "I couldn't check nearby reports without a recent location. That doesn't mean there is no danger.",
 };
 
 function respond(
@@ -64,119 +67,180 @@ function respond(
   };
 }
 
-/** Resolves with the value, or null on rejection or after `ms`. The timer is always cleared. */
-async function within<T>(p: Promise<T>, ms: number): Promise<T | null> {
+type Settled<T> = { ok: true; value: T } | { ok: false; timedOut: boolean };
+
+/**
+ * Waits for `p` for at most `ms`. A rejection or a synchronous throw is a failure, not an
+ * error. The timer is always cleared and a late rejection is always caught.
+ */
+async function settle<T>(make: () => Promise<T>, ms: number): Promise<Settled<T>> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), Math.max(0, ms)); });
+  const timeout = new Promise<Settled<T>>((resolve) => {
+    timer = setTimeout(() => resolve({ ok: false, timedOut: true }), Math.max(0, ms));
+  });
+  const run = Promise.resolve().then(make).then(
+    (value): Settled<T> => ({ ok: true, value }),
+    (): Settled<T> => ({ ok: false, timedOut: false }),
+  );
   try {
-    return await Promise.race([p.catch(() => null), timeout]);
+    return await Promise.race([run, timeout]);
   } finally {
     clearTimeout(timer);
   }
 }
 
+const unavailableResponse = (remaining: number | null = null) =>
+  respond("unavailable", TEXT.unavailable, { actions: SOS_AND_112, remaining });
+
+interface Run { usage: { input: number; output: number }; asked: boolean }
+
 export async function chat(
   messages: ChatMessage[], deps: ChatDeps, budgetMs = TOTAL_BUDGET_MS, limits: ChatLimits = {},
 ): Promise<ChatResponse> {
   const started = Date.now();
+  // One deadline for everything: every step below is raced against what is left of it.
+  const left = () => Math.max(0, started + budgetMs - Date.now());
 
-  let access: boolean;
-  try {
-    access = await deps.hasAccess();
-  } catch {
-    return respond("unavailable", TEXT.unavailable, { actions: SOS_AND_112 });
-  }
-  if (!access) return respond("disabled", TEXT.disabled);
+  const access = await settle(() => deps.hasAccess(), left());
+  if (!access.ok) return unavailableResponse();
+  if (!access.value) return respond("disabled", TEXT.disabled);
 
-  let claim: Awaited<ReturnType<ChatDeps["claim"]>>;
-  try {
-    claim = await deps.claim();
-  } catch {
-    return respond("unavailable", TEXT.unavailable, { actions: SOS_AND_112 });
+  const claimPromise = Promise.resolve().then(() => deps.claim());
+  const claimed = await settle(() => claimPromise, left());
+  if (!claimed.ok) {
+    if (claimed.timedOut) {
+      // The claim may still land after the deadline. Give that place back (`unavailable` is not counted),
+      // without delaying the reply.
+      claimPromise.then((late) => {
+        if (late.allowed && late.usageId !== null) {
+          return deps.finish(late.usageId, "unavailable", { input: 0, output: 0 }, Date.now() - started);
+        }
+      }).catch(() => {});
+    }
+    return unavailableResponse();
   }
+  const claim = claimed.value;
   if (!claim.allowed) return respond("limited", TEXT.limited, { remaining: 0 });
 
-  const usage = { input: 0, output: 0 };
+  const run: Run = { usage: { input: 0, output: 0 }, asked: false };
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), budgetMs);
-  let outcome = "ok";
+  const timer = setTimeout(() => controller.abort(), left());
+  let outcome: string;
   let response: ChatResponse;
   try {
-    const run = await converse(messages, deps, controller.signal, usage, started, budgetMs, limits);
-    outcome = run.outcome;
-    response = { ...run.response, remaining: claim.remaining };
+    ({ outcome, response } = await converse(messages, deps, controller.signal, run, left, limits));
   } catch {
-    outcome = "unavailable";
-    response = respond("unavailable", TEXT.unavailable, { actions: SOS_AND_112, remaining: claim.remaining });
+    outcome = run.asked ? "failed" : "unavailable";
+    response = unavailableResponse();
   } finally {
     clearTimeout(timer);
   }
+  // `unavailable` is the one outcome the daily count skips, so it does not use up a message.
+  response = { ...response, remaining: outcome === "unavailable" ? claim.remaining + 1 : claim.remaining };
 
-  if (claim.usageId !== null) {
-    // Never lose or noticeably delay the reply for bookkeeping.
-    await within(
-      deps.finish(claim.usageId, outcome, usage, Date.now() - started),
+  // Never lose or noticeably delay the reply for bookkeeping.
+  const usageId = claim.usageId;
+  if (usageId !== null) {
+    await settle(
+      () => deps.finish(usageId, outcome, run.usage, Date.now() - started),
       limits.finishWaitMs ?? FINISH_WAIT_MS,
     );
   }
   return response;
 }
 
+/**
+ * The outcome recorded for a failed call. Anything that may have cost money is `failed`,
+ * which the daily count includes; only errors with no tokens stay `unavailable`.
+ */
+function failureOutcome(r: ProviderResult): string {
+  if (r.error === "refused") return "refused";
+  if (r.usage.input + r.usage.output > 0) return "failed";
+  return r.error === "timeout" || r.error === "truncated" || r.error === "empty" ? "failed" : "unavailable";
+}
+
 async function converse(
-  messages: ChatMessage[], deps: ChatDeps, signal: AbortSignal,
-  usage: { input: number; output: number }, started: number, budgetMs: number, limits: ChatLimits,
+  messages: ChatMessage[], deps: ChatDeps, signal: AbortSignal, run: Run,
+  left: () => number, limits: ChatLimits,
 ): Promise<{ outcome: string; response: ChatResponse }> {
   // Only the user's own words count as "typed": never Mike's replies or the updates message.
   const userText = messages.filter((m) => m.role === "user").map((m) => m.text).join("\n");
   const history: Anthropic.Beta.BetaMessageParam[] = messages.map((m) => ({ role: m.role, content: m.text }));
-  const unavailable = () => ({
-    outcome: "unavailable",
-    response: respond("unavailable", TEXT.unavailable, { actions: SOS_AND_112 }),
-  });
 
-  const first = await deps.ask(history, signal);
-  usage.input += first.usage.input;
-  usage.output += first.usage.output;
+  /** One model call, cut off at the deadline even if it ignores its signal. */
+  const askModel = async (list: Anthropic.Beta.BetaMessageParam[]): Promise<ProviderResult> => {
+    run.asked = true;
+    const r = await settle(() => deps.ask(list, signal), left());
+    const result: ProviderResult = r.ok
+      ? r.value
+      : { ok: false, raw: "", error: r.timedOut ? "timeout" : "network", usage: { input: 0, output: 0 } };
+    run.usage.input += result.usage.input;
+    run.usage.output += result.usage.output;
+    return result;
+  };
+
+  const first = await askModel(history);
   if (!first.ok) {
     if (first.error === "refused") {
       return { outcome: "refused", response: respond("ok", TEXT.refused, { actions: SOS_AND_112 }) };
     }
-    return unavailable();
+    return { outcome: failureOutcome(first), response: unavailableResponse() };
   }
   const parsed = parseReply(first.raw, userText);
-  if (parsed === null) return unavailable();
+  // An unparseable reply was still paid for.
+  if (parsed === null) return { outcome: "failed", response: unavailableResponse() };
   const one = applyDangerGuard(parsed);
 
   // Danger first: SOS and 112 appear only when the reply arrives.
   if (one.immediate_danger) {
-    const updates = one.wants_updates
-      ? await within(deps.updates(), limits.dangerUpdatesMs ?? DANGER_UPDATES_MS)
-      : null;
+    let updates: UpdatesResult | null = null;
+    if (one.wants_updates) {
+      const r = await settle(() => deps.updates(), Math.min(limits.dangerUpdatesMs ?? DANGER_UPDATES_MS, left()));
+      updates = r.ok ? r.value : null;
+    }
     return { outcome: "ok", response: fromReply(one, updates) };
   }
   if (!one.wants_updates) return { outcome: "ok", response: fromReply(one, null) };
 
-  const loaded = await within(deps.updates(), budgetMs - (Date.now() - started));
-  if (loaded === null) {
+  const loaded = await settle(() => deps.updates(), left());
+  if (!loaded.ok) {
     return {
       outcome: "ok",
       response: fromReply({ ...one, text: `${one.text}\n\n${TEXT.updatesFailed}` }, null),
     };
   }
+  const updates = loaded.value;
 
-  const items: UpdateItem[] = [...loaded.local, ...loaded.national];
+  const items: UpdateItem[] = [...updates.local, ...updates.national];
   const note = buildUpdatesMessage(items, {
-    areaKnown: loaded.areaKnown, nearbySearched: loaded.nearbySearched, now: new Date(),
+    areaKnown: updates.areaKnown, nearbySearched: updates.nearbySearched, now: new Date(),
   });
-  const second = await deps.ask([
+  const second = await askModel([
     ...history, { role: "assistant", content: one.text }, { role: "user", content: note },
-  ], signal);
-  usage.input += second.usage.input;
-  usage.output += second.usage.output;
+  ]);
   const parsedTwo = second.ok ? parseReply(second.raw, userText) : null;
-  if (parsedTwo === null) return { outcome: "ok", response: fromReply(one, loaded) }; // first text, with the updates
+  if (parsedTwo === null) {
+    // The first text stands. With no items, say so, so the user is not left with "I will look".
+    const none = items.length > 0 ? "" : `\n\n${updates.nearbySearched ? TEXT.noUpdates : TEXT.noNearbyCheck}`;
+    return { outcome: "ok", response: fromReply({ ...one, text: one.text + none }, updates) };
+  }
   // wants_updates on the second reply is ignored.
-  return { outcome: "ok", response: fromReply(applyDangerGuard(parsedTwo), loaded) };
+  const two = applyDangerGuard(parsedTwo);
+  return {
+    outcome: "ok",
+    response: fromReply({
+      ...two,
+      guidance_topic: two.guidance_topic ?? one.guidance_topic,
+      actions: mergeActions(two.actions, one.actions),
+    }, updates),
+  };
+}
+
+/** The second reply's actions first, then the first's that are not duplicates, at most 3. SOS and 112 lead. */
+function mergeActions(second: MikeAction[], first: MikeAction[]): MikeAction[] {
+  const seen = new Set(second.map((a) => JSON.stringify(a)));
+  const extra = first.filter((a) => !seen.has(JSON.stringify(a)));
+  return [...second, ...extra].slice(0, MAX_ACTIONS);
 }
 
 function fromReply(r: ModelReply, updates: UpdatesResult | null): ChatResponse {
@@ -194,10 +258,10 @@ const CORS = {
 };
 
 export interface RequestDeps {
-  /** The user id from a verified token, or null. */
-  verifyUser(jwt: string): Promise<string | null>;
-  /** Dependencies for chat(), bound to this verified user. */
-  forUser(userId: string): ChatDeps;
+  /** The user id for a token, "invalid" for a bad token, "unavailable" when auth itself is down. */
+  verifyUser(jwt: string): Promise<{ ok: true; userId: string } | { ok: false; reason: "invalid" | "unavailable" }>;
+  /** Dependencies for chat(), bound to this verified user and their own token. */
+  forUser(userId: string, jwt: string): ChatDeps;
 }
 
 const json = (body: unknown, status = 200) =>
@@ -233,8 +297,10 @@ export async function handleRequest(req: Request, d: RequestDeps): Promise<Respo
 
   try {
     const jwt = (req.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
-    const userId = jwt === "" ? null : await d.verifyUser(jwt);
-    if (userId === null) return json({ error: "unauthorized" }, 401);
+    const verified = jwt === "" ? { ok: false as const, reason: "invalid" as const } : await d.verifyUser(jwt);
+    if (!verified.ok) {
+      return verified.reason === "unavailable" ? json({ error: "unavailable" }, 503) : json({ error: "unauthorized" }, 401);
+    }
 
     const text = await readLimited(req, MAX_BODY_BYTES);
     if (text === null) return json({ error: "request too large" }, 413);
@@ -247,7 +313,7 @@ export async function handleRequest(req: Request, d: RequestDeps): Promise<Respo
     const parsed = parseRequest(body);
     if (!parsed.ok) return json({ error: parsed.error }, 400);
 
-    return json(await chat(parsed.messages, d.forUser(userId)));
+    return json(await chat(parsed.messages, d.forUser(verified.userId, jwt)));
   } catch {
     console.error("[mike-chat] internal");
     return json({ error: "internal" }, 500);
