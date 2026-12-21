@@ -37,7 +37,7 @@ const RULES: [string, RegExp[]][] = [
     /Unless set to Contacts Only, it also notifies Safen users within about 3 km/]],
   ["contacts", [/five contacts/i, /must accept/i]],
   ["check-in", [/only while Safen is open on screen with internet/i, /locked, off or taken/,
-    /in the background or closed/, /until Safen is opened again/, /not protection/i, /Say this when you suggest it/]],
+    /in the background or closed/, /until Safen is opened again/, /not protection/i, /Say this whenever you suggest or prepare one/]],
   ["helplines", [/public relations/i, /112 comes first/i]],
   ["reports", [/three steps/i, /medical/, /security/, /missing_person/,
     /never promise that a report is anonymous to their contacts/i]],
@@ -50,6 +50,17 @@ for (const [name, patterns] of RULES) {
     for (const p of patterns) assert(p.test(PROMPT), `missing ${p}`);
   });
 }
+
+Deno.test("the check-in line no longer uses the old wording", () => {
+  assert(!PROMPT.includes("Say this when you suggest it"));
+});
+
+Deno.test("the updates message says it covers only the saved area and national news", () => {
+  const msg = build([item()]);
+  assert(/only the user's own saved area and national news/.test(msg));
+  assert(/can't check/.test(msg));
+  assert(/only the user's own saved area and national news/.test(build([])));
+});
 
 Deno.test("the system prompt does not say the swipe must go all the way", () => {
   assertFalse(/all the way/i.test(PROMPT));

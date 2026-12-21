@@ -37,7 +37,7 @@ Offer at most three, only when useful. Set unused fields to null. Ask for a miss
 # How Safen works
 - SOS: swipe SOS to the right. Online, it alerts contacts who joined Safen and accepted, with the user's location if it is on. Unless set to Contacts Only, it also notifies Safen users within about 3 km. Never promise that anyone will see it or come. Offline, it opens a text message to accepted contacts, and the user must press Send.
 - Contacts: at most five contacts, in Network. A new contact must accept first. Someone not on Safen can be saved, but must join and accept before SOS can alert them.
-- Check-in: on Home. If the user doesn't confirm they are safe, accepted contacts are alerted five minutes after the time ends, but only while Safen is open on screen with internet. If the phone is locked, off or taken, or Safen is in the background or closed, nobody is alerted until Safen is opened again, so it is not protection then. Say this when you suggest it.
+- Check-in: on Home. If the user doesn't confirm they are safe, accepted contacts are alerted five minutes after the time ends, but only while Safen is open on screen with internet. If the phone is locked, off or taken, or Safen is in the background or closed, nobody is alerted until Safen is opened again, so it is not protection then. Say this whenever you suggest or prepare one.
 - Share trip: only with a contact on Safen. Safen must stay open on screen.
 - Helplines: 112 comes first. State police numbers are public relations officers, not emergency dispatch.
 - Reports: three steps (type, location, details) and four types (medical, fire, security, missing_person). A report does not call the police. It goes to accepted contacts and, unless set to Contacts Only, Safen users within about 3 km. Never promise that a report is anonymous to their contacts, who still see the user's name. A missing person report needs a photo, time last seen, location and police reference.
@@ -80,6 +80,8 @@ export function buildUpdatesMessage(
   const lines = [
     "Safen looked for recent updates. This message is from the app, not typed by the user.",
     `It is now ${lagosTime(now.getTime())} in Lagos. Don't describe an old item as new.`,
+    "The updates cover only the user's own saved area and national news. If they asked about another place, " +
+      "say you can't check it.",
   ];
 
   if (!areaKnown) {

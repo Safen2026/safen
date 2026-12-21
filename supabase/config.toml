@@ -49,6 +49,12 @@ verify_jwt = true
 import_map = "./functions/deno.json"
 entrypoint = "./functions/check-report-quality/main.ts"
 
+[functions.mike-chat]
+enabled = true
+verify_jwt = true
+import_map = "./functions/deno.json"
+entrypoint = "./functions/mike-chat/main.ts"
+
 [functions.notify-news]
 enabled = true
 verify_jwt = false
