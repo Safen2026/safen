@@ -59,7 +59,7 @@ const CONTACT = "(?:call(?:s|ed|ing)?|dial(?:s|l?ed|l?ing)?|ring(?:s|ing)?|rang|
   "text(?:s|ed|ing)?|sms|contact(?:ed|ing)?)";
 const AGENCY = "(?:police|ambulance|fire|frsc|nema|sema|lasema|lastma|lasambus|nscdc|naptip|ncdc|ndlea|rrs|" +
   "(?:road\\s+)?safety\\s+corps|road\\s+safety|civil\\s+defen[cs]e|rescue|hospital|station|emergency)";
-const HELPLINE = "(?:(?:numbers?|lines?)(?!\\s+of\\b)|helplines?|hotlines?|short\\s?codes?|toll[- ]free)";
+const HELPLINE = "(?:(?:(?<!\\b(?:top|bottom|first|second|upper|lower)\\s)numbers?|lines?)(?!\\s+of\\b)|helplines?|hotlines?|short\\s?codes?|toll[- ]free)";
 const PUNCT = "[\\s\"'\u201C\u201D\u2018\u2019(\\[{*_#:,\\-`]*$";
 const words = (max: number) => `(?:\\s+[a-z'\u2019.&-]+,?){1,${max}}?`;
 
@@ -75,8 +75,11 @@ const ATTACHED = [
   `\\b${HELPLINE}(?:\\s+for${words(4)})?\\s+(?:is|are|was)${PUNCT}`, // the number is 627
   `\\b(?:helpline|hotline)${PUNCT}`, // NAPTIP helpline 627
   `\\b(?:${AGENCY}|${HELPLINE})(?:\\s+[a-z]+){0,2}\\s*[:(]${PUNCT}`, // Police: 627
+  `\\b${AGENCY}(?:\\s+(?:is|are))?(?:\\s+(?:toll[- ])?free)?\\s+on${PUNCT}`, // NCDC is on 6232
 ].map((r) => new RegExp(r, "i"));
 const DIRECT = new RegExp(ATTACHED[0].source, "i");
+/** In a sentence after a contact word or 112: "Lagos also has 767", "for crashes, it's 122". */
+const OFFERED = new RegExp(`\\b(?:use|has|it['\u2019]s|is)${PUNCT}`, "i");
 const KNOWN_DIRECT = new RegExp(`\\b(?:reach|try(?:ing)?|help\\s+(?:on|at))${PUNCT}`, "i");
 /** "199 or " in "call 199 or 767": what holds for the first number holds for the next. */
 const LISTED = /(?:\uE000+|(?<![\d.,])\d{3,5}|\d[\d -]{5,14}\d)[)"'*_]*\s*(?:[,/&|]|\b(?:or|and)\b)\s*(?:(?:or|and)\s+)?$/i;
@@ -118,10 +121,16 @@ const ID_BEFORE = /\b(?:room|rm|gate|flat|house|block|apartment|apt|suite|unit|p
 const PLATE_BEFORE = /\bplate\b.{0,40}$|\b[A-Z]{3}[- ]$/i;
 const PLATE_AFTER = /^[- ]?(?!OR|ON|IN|TO|IF|AT|IS)[A-Z]{2}\b/;
 const STREET_AFTER = /^,?\s+(?:[A-Z][a-z]+\s+){1,3}(?:Avenue|Ave|Street|St|Road|Rd|Close|Crescent|Drive|Way|Lane|Estate|Market|Junction)\b(?!\s+Safety)/;
-const COUNT_BEFORE = /\b(?:(?:about|around|almost|nearly|roughly|over|under|above|below|than|least|most|between|another|arrested|rescued|killed|injured|treated|freed|saved|recovered|reach(?:es|ed)|ha[sd]|have)|(?:rate|pulse|pressure|speed|temperature|sugar|death\s+toll|crowd|group|total|fees?|fine|cost|price|bill)(?:\s+(?:is|was|of|at|to))?)\s+$/i;
+const COUNT_BEFORE = /\b(?:about|around|almost|nearly|roughly|over|under|above|below|past|up\s+to|aim(?:ing)?\s+for|than|least|most|between|another|arrested|rescued|killed|injured|treated|freed|saved|recovered|reach(?:es|ed)|had|have)\s+$/i;
+/** "her pulse is 122", "pressure stays at 110", "the bottom number is 110", "a reading of 110". */
+const MEASURE_BEFORE = /\b(?:rate|pulse|pressure|speed|temperature|sugar|glucose|depth|reading|(?:top|bottom|first|second|upper|lower)(?:\s+(?:number|figure)|(?=\s+is\b))|death\s+toll|crowd|group|total|fees?|fine|cost|price|bill)(?:\s+(?:is|was|of|at|to|stays|goes|rises|drops|reads|now))*\s+$/i;
+/** Words that make "the number is 300" or "it's 110 now" a reading, not a line to call. */
+const METER = /\b(?:pulse|pressure|sugar|glucose|meter|monitor|readings?|heart\s*rate|oxygen|temperature)\b/i;
 const CLOCK = /^(?:[01]\d|2[0-3])[0-5]\d$/;
-const COUNT_AFTER = /^\s+(?:of\s+(?:them|the|those)|were|have|(?:were\s+)?(?:arrested|dead|died|injured|wounded|killed|missing|rescued)|an?\s+(?:second|minute|hour|day)|per)\b/i;
-const UNIT = /^(?:km|kilomet(?:re|er)|met(?:re|er)|m|mile|kg|gb|mb|ml|mg|lit(?:re|er)|percent|per|am|pm|volt|naira|kobo|usd|ngn|bus|route|street|avenue|estate|level|people|persons?|men|women|children)$/i;
+const COUNT_AFTER = /^\s+(?:of\s+(?:them|the|those)|were|have|(?:were\s+)?(?:arrested|dead|died|injured|wounded|killed|missing|rescued)|(?:calls\s+)?(?:an?|every|each)\s+(?:second|minute|hour|day)|per)\b/i;
+/** "110 or more", "160 over 110", "110/min". */
+const AMOUNT_AFTER = /^\s+or\s+(?:more|higher|above|over|less|lower|below|under)\b|^\s+over\s+\d|^\s?\/\s?(?:min|minute|sec|second|hr|hour|day)\b/i;
+const UNIT = /^(?:km|kmh|kph|mph|kilomet(?:re|er)|met(?:re|er)|m|cm|mm|centimet(?:re|er)|millimet(?:re|er)|ft|feet|foot|inch|mile|kg|gb|mb|ml|mg|mmhg|mmol|bpm|v|kv|volt|celsius|lit(?:re|er)|percent|per|am|pm|naira|kobo|usd|ngn|bus|route|street|avenue|estate|level|people|persons?|men|women|children)$/i;
 const TIME = /^(?:second|sec|minute|min|hour|hr|day|week|month|year)s?$/i;
 /** Words that end in s without being a plural noun, or that describe a phone line. */
 const NOT_PLURAL = /(?:ss|us|is|'s|\u2019s)$|^(?:has|was|does|goes|gets|lets|yes|sms|always|sometimes|perhaps|besides|afterwards|lagos|weekdays|weekends|nights|calls|lines|operators|works|helps|reaches|connects|covers|handles|answers|responds|serves|takes|gives|runs|rings|operates|remains|exists|links|means|comes|costs|needs|seems|looks|stays|stops|fails)$/i;
@@ -148,7 +157,8 @@ function notACode(pre: string, stem: string, post: string, code: string): boolea
   if (/\bat\s+$/i.test(pre) && CLOCK.test(code)) return true;
   if (ID_BEFORE.test(pre) || STREET_AFTER.test(post)) return true;
   if (PLATE_BEFORE.test(pre) && PLATE_AFTER.test(post)) return true;
-  if (COUNT_BEFORE.test(pre) || COUNT_AFTER.test(post)) return true;
+  if (COUNT_BEFORE.test(pre) || MEASURE_BEFORE.test(pre)) return true;
+  if (COUNT_AFTER.test(post) || AMOUNT_AFTER.test(post)) return true;
   if (!DIRECT.test(stem)) {
     // "199 day and night" describes a phone line, not a length of time.
     return !/^\s+day\s+(?:and|or)\s+night/i.test(post) && isCounted(post, 2);
@@ -363,9 +373,12 @@ function untrustedCodes(t: string, typed: Typed): { s: number; e: number }[] {
   const all = codesIn(maskOut(t, ussd.map((u) => ({ s: u.index!, e: u.index! + u[0].length }))));
   let next = 0, nextUssd = 0;
   let carried = false; // the previous sentence had a contact word or 112
+  let previous = "";
   for (const { s, e } of sentences(t)) {
     const body = t.slice(s, e);
     const cue = CUE.test(body);
+    const has112 = /(?<!\d)112(?!\d)/.test(body);
+    const measured = METER.test(body) || METER.test(previous);
     for (; nextUssd < ussd.length && ussd[nextUssd].index! < e; nextUssd++) {
       const u = ussd[nextUssd], end = u.index! + u[0].length;
       const parts = u[0].split(/\D+/);
@@ -379,14 +392,23 @@ function untrustedCodes(t: string, typed: Typed): { s: number; e: number }[] {
       const pre = before(t, c.s), stem = stemOf(pre), post = t.slice(c.e, c.e + 60);
       const known = SHORT_CODES.has(c.code);
       const leads: boolean = known && carried && c.s - s <= 60 && LEADING.test(stem);
-      if (!(known && cue) && !leads && !(known && KNOWN_DIRECT.test(stem)) && !isAttached(stem)) continue;
+      // 112 beside it is a cue too, but "112, not 911" only rejects a foreign code.
+      const beside = has112 && (!/^9/.test(c.code) || stem !== pre || /^\s*(?:or|and|[,/&])\s*112/i.test(post));
+      const offered = carried && !measured && OFFERED.test(stem);
+      const trusted = !(known && (cue || leads || beside || offered || KNOWN_DIRECT.test(stem))) && !isAttached(stem);
+      if (trusted) continue;
+      if (measured && (/\d\s?\/\s?$/.test(pre) || /^\s?\/\s?\d/.test(post))) continue; // pressure 199/110
+      if (/\bhas\s+$/i.test(pre) && !offered && !has112) continue; // the station has 122 on duty
+      // "the number is 300" is a reading when a meter is the subject and no service is.
+      if (measured && /\bthe\s+number\s+is\s+$/i.test(pre) && (/\bif\s+the\s+number\s+is\s+$/i.test(pre) || !CUE.test(previous))) continue;
       if (notACode(pre, stem, post, c.code)) continue;
       out.push(c);
       led ||= leads;
     }
     // Blank lines and list markers sit between sentences without ending the thought.
     if (/[a-z\uE000]|\d{3}/i.test(body)) {
-      carried = led || CONTACT_CUE.test(body) || /(?<!\d)112(?!\d)/.test(body) || (cue && /:\s*$/.test(body));
+      carried = led || CONTACT_CUE.test(body) || has112 || (cue && /:\s*$/.test(body));
+      previous = body;
     }
   }
   return out;

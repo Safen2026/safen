@@ -278,6 +278,94 @@ Deno.test("own realistic replies", () => {
   ]);
 });
 
+// ── round 4: first-aid amounts, and codes beside 112 ─────────────────────────
+
+Deno.test("first-aid amounts are never marked", () => {
+  check([
+    "If the bottom number is 120 or higher, call 112 now.",
+    "Go to hospital if the top number is 160 or more, or the bottom number is 110 or more.",
+    "Call 112 if the top number is 180 or the bottom number is 110.",
+    "A normal blood pressure is around 120 over 80. Go to hospital if the first number is 180 or above.",
+    "If the reading is over 180, or the lower number is over 110, go to hospital now.",
+    "If the number is 300 or above on her glucose meter, take her to hospital.",
+    "If the number is 300 on her glucose meter, take her to hospital.",
+    "Check her blood sugar again. If the number is 300, call 112.",
+    "Call 112 and push at 110 bpm until help comes.",
+    "Aim for 110/min and call 112 on speaker.",
+    "Call 112 if the water is 110 cm deep and rising.",
+    "The river rose 122 cm overnight, and emergency workers are moving families out.",
+    "Call 112 on speaker and aim for 110.",
+    "Call 112 if her heart rate goes past 110 and stays there.",
+    "Call 112 if her lower reading is 110 or more.",
+    "The hospital gave a reading of 110 over 70, which is normal.",
+  ]);
+});
+
+Deno.test("a listed code used as an amount beside 112 is left alone", () => {
+  check([
+    "Call 112 if his pulse is 122 at rest.",
+    "Call 112 if her pulse stays at 110 for long.",
+    "112 will ask for his pulse, so tell them it is 122 bpm.",
+    "Call 112 if his blood pressure is 199 over 110.",
+    "Call 112 if his blood pressure is 199/110.",
+    "Call 112 if her blood pressure is 160/110 mmHg.",
+    "Call 112 if her blood sugar is 123 mg/dL and she is drowsy.",
+    "Call 112 if his sugar reading is 110 or less and he is shaking.",
+    "Keep going at 110 a minute until 112 sends someone.",
+    "While 112 is on the line, push 110 times a minute.",
+    "Tell 112 the wound is 110 mm long.",
+    "Tell 112 the water is 122 cm deep.",
+    "Tell 112 you are 110 metres from the bridge.",
+    "Tell 112 the accident is 122 km from Abuja.",
+    "112 may take 119 minutes to reach you on that road.",
+    "112 is free, but the taxi is ₦767 and the bus is 199 naira.",
+    "Tell 112 there are 119 people in the hall.",
+    "112 got 123 reports about the flood.",
+    "112 gets 123 calls a day in this area.",
+    "Tell 112 the oven was at 110 degrees.",
+    "Call 112 if his pulse climbs. It's 110 now.",
+    "Call 112. Her pulse is 122.",
+    "Call 112. The hospital has 110 beds.",
+    "The police station has 122 on duty tonight.",
+    "If the first reading is 199 and the second is 122, call 112.",
+    "Call 112 if his heart rate is up to 122 and he is sweating.",
+  ]);
+});
+
+Deno.test("\"the number is\" about a service is still marked", () => {
+  check([
+    "The number is <<199>>.", "The police number is <<199>>.", "The number is <<199>> for the police.",
+    "If her blood sugar is high, call the hospital. The number is <<199>>.",
+  ]);
+});
+
+Deno.test("a known code beside 112, or offered in the next sentence, is marked", () => {
+  check([
+    "112 and <<767>> both work in Lagos.",
+    "Both 112 and <<767>> are free in Lagos.",
+    "Use 112 or <<767>> in Lagos.",
+    "Lagos State runs <<767>> as well as 112.",
+    "Call 112. You can also use <<767>> in Lagos.",
+    "Call 112. Lagos also has <<767>>.",
+    "If 112 doesn't go through, <<767>> is the backup in Lagos.",
+    "Use <<199>> if 112 fails.",
+    "Call 112. For road crashes, it's <<122>>.",
+    "112 and <<199>> are both free from any network.",
+    "Call 112 first. The other option in Lagos is <<767>>.",
+    "You can use 112 or <<911>>.",
+    "Use <<999>> or 112.",
+    // named only to say it is wrong here: harmless, and left as written
+    "Nigeria uses 112, not 911.",
+  ]);
+});
+
+Deno.test("a number after \"on\" and an agency is marked", () => {
+  check([
+    "NCDC is on <<6232>>.", "NAPTIP is on <<627>>.", "Report it to NAPTIP on <<627>>",
+    "Speak to NAPTIP on <<627>>", "Talk to NCDC free on <<6232>>.", "Try the station on <<461 0000>>.",
+  ]);
+});
+
 // ── action strings: remove, never insert 112 or a mark, tidy ─────────────────
 
 Deno.test("remove mode deletes untyped numbers and tidies the spacing", () => {
