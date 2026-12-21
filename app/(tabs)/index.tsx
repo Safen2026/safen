@@ -1,6 +1,6 @@
-import React, { useState, useCallback, useMemo } from 'react';
+import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { ScrollView, StyleSheet, View, Text, TouchableOpacity } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../../src/context/ThemeContext';
 import { Header }           from '../../src/components/Header';
@@ -15,6 +15,10 @@ import { ProtectionStatusCard }  from '../../src/components/ProtectionStatusCard
 import { LocationCard }          from '../../src/components/LocationCard';
 import { PermissionWarningBanner } from '../../src/components/PermissionWarningBanner';
 import { CommunityAlertBanner } from '../../src/components/CommunityAlertBanner';
+import { onPrefill, takePrefill, toCheckInForm } from '../../src/lib/prefill';
+import { customAlert } from '../../src/utils/customAlert';
+
+type CheckInPrefill = { destination: string; minutes: number };
 
 export default function HomeScreen() {
   const { colors } = useTheme();
@@ -26,6 +30,7 @@ export default function HomeScreen() {
     timeLeftStr,
     isExpired,
     isActive,
+    isRestored,
     startCheckIn,
     confirmSafe,
     cancelCheckIn,
@@ -33,8 +38,63 @@ export default function HomeScreen() {
 
   // Performance Fix: Memoize these handlers so we don't recreate them 
   // every 30 seconds when the timeLeftStr timer ticks and causes a re-render.
-  const openCheckInModal = useCallback(() => setCheckInModalVisible(true), []);
-  const closeCheckInModal = useCallback(() => setCheckInModalVisible(false), []);
+  const openCheckInModal = useCallback(() => {
+    setCheckInPrefill(null);
+    setCheckInModalVisible(true);
+  }, []);
+  const closeCheckInModal = useCallback(() => {
+    setCheckInModalVisible(false);
+    setCheckInPrefill(null);
+  }, []);
+
+  // A check-in Mike prepared waits here until the saved check-in has been
+  // looked up, so we know whether it would replace a running one.
+  const [pendingCheckIn, setPendingCheckIn] = useState<CheckInPrefill | null>(null);
+  const [checkInPrefill, setCheckInPrefill] = useState<CheckInPrefill | null>(null);
+  const isFocusedRef = useRef(false);
+
+  const takeCheckInPrefill = useCallback(() => {
+    const prefill = takePrefill('checkIn');
+    if (prefill) setPendingCheckIn(toCheckInForm(prefill));
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      isFocusedRef.current = true;
+      takeCheckInPrefill();
+      return () => { isFocusedRef.current = false; };
+    }, [takeCheckInPrefill])
+  );
+
+  // A prefill can also arrive while Home is already open.
+  useEffect(
+    () => onPrefill('checkIn', () => { if (isFocusedRef.current) takeCheckInPrefill(); }),
+    [takeCheckInPrefill]
+  );
+
+  useEffect(() => {
+    if (!pendingCheckIn || !isRestored) return;
+    setPendingCheckIn(null);
+    // A form the user already has open is never replaced.
+    if (checkInModalVisible) return;
+    const open = () => {
+      setCheckInPrefill(pendingCheckIn);
+      setCheckInModalVisible(true);
+    };
+    if (!isActive) {
+      open();
+      return;
+    }
+    // Declining does nothing: the running check-in and its notifications stay as they are.
+    customAlert(
+      'Replace your current check-in?',
+      'You already have a check-in running. Starting the new one will replace it. Nothing changes unless you press Start Check-In on the next screen.',
+      [
+        { text: 'Keep Current', style: 'cancel' },
+        { text: 'Replace', onPress: open },
+      ]
+    );
+  }, [pendingCheckIn, isRestored, isActive, checkInModalVisible]);
   const handleOpenSafetyGuidelines = useCallback(() => router.push('/safety-guidelines'), [router]);
 
   // Memoize activeCheckIn so SafeCheckInCard's React.memo actually works.
@@ -130,7 +190,8 @@ export default function HomeScreen() {
         visible={checkInModalVisible}
         onClose={closeCheckInModal}
         onStartCheckIn={startCheckIn}
-        initialSession={initialSession}
+        initialSession={checkInPrefill ? null : initialSession}
+        prefill={checkInPrefill}
       />
     </View>
   );

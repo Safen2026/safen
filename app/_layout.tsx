@@ -17,6 +17,7 @@ import { AppUpdateModal } from '../src/components/AppUpdateModal';
 import { HapticsProvider } from '../src/context/HapticsContext';
 import { AlertProvider } from '../src/context/AlertContext';
 import { NotificationsProvider } from '../src/context/NotificationsContext';
+import { clearPrefills } from '../src/lib/prefill';
 import '../src/services/backgroundLocation';
 
 export default function RootLayout() {
@@ -44,6 +45,7 @@ export default function RootLayout() {
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, nextSession) => {
       if (!isMounted) return;
       if (event === 'SIGNED_OUT') {
+        clearPrefills();
         setSession(null);
         return;
       }

@@ -1,0 +1,221 @@
+/**
+ * Home: a prefilled check-in opens the existing Safe Check-In form already
+ * filled in. Nothing starts, and nothing is replaced, until the user presses
+ * the form's own button.
+ */
+import React from 'react';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import HomeScreen from '../../app/(tabs)/index';
+import { clearPrefills, setPrefill } from '../../src/lib/prefill';
+import { customAlert } from '../../src/utils/customAlert';
+
+jest.setTimeout(30000);
+
+const NOTICE =
+  'Keep Safen open on screen. If your phone is locked or Safen is closed, nobody is alerted until you open it again.';
+
+const mockStartCheckIn = jest.fn();
+const mockCancelCheckIn = jest.fn();
+const mockConfirmSafe = jest.fn();
+let mockCheckIn: { isActive: boolean; isRestored: boolean };
+
+jest.mock('expo-router', () => ({
+  useFocusEffect: (callback: () => void | (() => void)) =>
+    jest.requireActual('react').useEffect(callback, [callback]),
+  useRouter: () => ({ push: jest.fn() }),
+}));
+jest.mock('../../src/hooks/useSafeCheckIn', () => ({
+  useSafeCheckIn: () => ({
+    session: mockCheckIn.isActive ? { destination: 'Old Place', notifyContacts: true } : null,
+    timeLeftStr: '20m left',
+    isExpired: false,
+    isActive: mockCheckIn.isActive,
+    isRestored: mockCheckIn.isRestored,
+    startCheckIn: mockStartCheckIn,
+    confirmSafe: mockConfirmSafe,
+    cancelCheckIn: mockCancelCheckIn,
+  }),
+}));
+jest.mock('../../src/components/SafeCheckInCard', () => {
+  const { TouchableOpacity } = jest.requireActual('react-native');
+  return {
+    SafeCheckInCard: ({ onStart }: { onStart: () => void }) => (
+      <TouchableOpacity accessibilityLabel="Open check-in" onPress={onStart} />
+    ),
+  };
+});
+jest.mock('../../src/components/Header', () => ({ Header: () => null }));
+jest.mock('../../src/components/WelcomeCard', () => ({ WelcomeCard: () => null }));
+jest.mock('../../src/components/SOSButton', () => ({ SOSButton: () => null }));
+jest.mock('../../src/components/SafetyNetworkRow', () => ({ SafetyNetworkRow: () => null }));
+jest.mock('../../src/components/QuickActions', () => ({ QuickActions: () => null }));
+jest.mock('../../src/components/ProtectionStatusCard', () => ({ ProtectionStatusCard: () => null }));
+jest.mock('../../src/components/LocationCard', () => ({ LocationCard: () => null }));
+jest.mock('../../src/components/PermissionWarningBanner', () => ({ PermissionWarningBanner: () => null }));
+jest.mock('../../src/components/CommunityAlertBanner', () => ({ CommunityAlertBanner: () => null }));
+jest.mock('@react-native-community/datetimepicker', () => () => null);
+jest.mock('../../src/utils/customAlert', () => ({ customAlert: jest.fn(), customAlertRef: { current: null } }));
+jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null, MaterialCommunityIcons: () => null }));
+jest.mock('react-native-safe-area-context', () => ({
+  useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+}));
+
+const START = 'Start Check-In';
+const isOpen = () => screen.queryByLabelText('Close Safe Check-In') !== null;
+const destination = () => screen.getByLabelText('Enter destination').props.value;
+const pressStart = () => fireEvent.press(screen.getByLabelText(START));
+/** The alert's buttons, as the user would see them. */
+const alertButtons = () => (customAlert as jest.Mock).mock.calls[0][2] as { text: string; style?: string; onPress?: () => void }[];
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  clearPrefills();
+  mockCheckIn = { isActive: false, isRestored: true };
+});
+
+describe('check-in prefill', () => {
+  it('opens the form with the destination, the Start Check-In button and the keep-open notice', async () => {
+    setPrefill('checkIn', { destination: 'Ikeja City Mall', minutes: 30 });
+    await render(<HomeScreen />);
+    expect(isOpen()).toBe(true);
+    expect(destination()).toBe('Ikeja City Mall');
+    expect(screen.getByLabelText(START)).toBeTruthy();
+    expect(screen.getByText(NOTICE)).toBeTruthy();
+  });
+
+  it('starts nothing until the user presses the button, then starts exactly what the form shows', async () => {
+    setPrefill('checkIn', { destination: '  Ikeja City Mall ', minutes: 30 });
+    await render(<HomeScreen />);
+    expect(mockStartCheckIn).not.toHaveBeenCalled();
+    await pressStart();
+    expect(mockStartCheckIn).toHaveBeenCalledTimes(1);
+    expect(mockStartCheckIn).toHaveBeenCalledWith({ destination: 'Ikeja City Mall', durationMinutes: 30, notifyContacts: true });
+  });
+
+  it('uses the custom duration for minutes other than 30', async () => {
+    setPrefill('checkIn', { destination: 'Airport', minutes: 75 });
+    await render(<HomeScreen />);
+    await pressStart();
+    expect(mockStartCheckIn).toHaveBeenCalledWith({ destination: 'Airport', durationMinutes: 75, notifyContacts: true });
+  });
+
+  it.each([[null], [0], [-10], [43201], [12.5]])('falls back to 30 minutes for %p', async (minutes) => {
+    setPrefill('checkIn', { destination: 'Airport', minutes });
+    await render(<HomeScreen />);
+    await pressStart();
+    expect(mockStartCheckIn).toHaveBeenCalledWith({ destination: 'Airport', durationMinutes: 30, notifyContacts: true });
+  });
+
+  it('limits an over-long destination', async () => {
+    setPrefill('checkIn', { destination: 'x'.repeat(400), minutes: 30 });
+    await render(<HomeScreen />);
+    expect(destination()).toHaveLength(100);
+  });
+
+  it('opens when the prefill arrives while Home is already mounted and focused', async () => {
+    await render(<HomeScreen />);
+    expect(isOpen()).toBe(false);
+    await act(async () => setPrefill('checkIn', { destination: 'Lekki', minutes: 45 }));
+    expect(isOpen()).toBe(true);
+    expect(destination()).toBe('Lekki');
+  });
+
+  it('opens once with the latest values when set twice, and does not reopen after closing', async () => {
+    await render(<HomeScreen />);
+    await act(async () => {
+      setPrefill('checkIn', { destination: 'First', minutes: 30 });
+      setPrefill('checkIn', { destination: 'Second', minutes: 30 });
+    });
+    expect(destination()).toBe('Second');
+    await fireEvent.press(screen.getByLabelText('Close Safe Check-In'));
+    expect(isOpen()).toBe(false);
+    await fireEvent.press(screen.getByLabelText('Open check-in'));
+    expect(destination()).toBe('');
+    expect(screen.queryByText(NOTICE)).toBeNull();
+  });
+
+  it('does not replace a form the user already has open', async () => {
+    await render(<HomeScreen />);
+    await fireEvent.press(screen.getByLabelText('Open check-in'));
+    await fireEvent.changeText(screen.getByLabelText('Enter destination'), 'Mine');
+    await act(async () => setPrefill('checkIn', { destination: 'From Mike', minutes: 30 }));
+    expect(destination()).toBe('Mine');
+    expect(screen.queryByText(NOTICE)).toBeNull();
+  });
+
+  it('waits until the saved check-in has been looked up', async () => {
+    mockCheckIn = { isActive: true, isRestored: false };
+    setPrefill('checkIn', { destination: 'Lekki', minutes: 30 });
+    const view = await render(<HomeScreen />);
+    expect(isOpen()).toBe(false);
+    expect(customAlert).not.toHaveBeenCalled();
+    mockCheckIn = { isActive: true, isRestored: true };
+    await view.rerender(<HomeScreen />);
+    expect(customAlert).toHaveBeenCalledWith('Replace your current check-in?', expect.any(String), expect.any(Array));
+  });
+});
+
+describe('check-in prefill with a check-in already running', () => {
+  beforeEach(() => {
+    mockCheckIn = { isActive: true, isRestored: true };
+    setPrefill('checkIn', { destination: 'Lekki', minutes: 60 });
+  });
+
+  it('asks "Replace your current check-in?" first, and opens no form yet', async () => {
+    await render(<HomeScreen />);
+    expect(customAlert).toHaveBeenCalledWith('Replace your current check-in?', expect.any(String), expect.any(Array));
+    expect(isOpen()).toBe(false);
+    expect(mockStartCheckIn).not.toHaveBeenCalled();
+    expect(mockCancelCheckIn).not.toHaveBeenCalled();
+  });
+
+  it('keeps the current check-in untouched and drops the prefill when the user declines', async () => {
+    const view = await render(<HomeScreen />);
+    const decline = alertButtons().find((b) => b.style === 'cancel')!;
+    await act(async () => decline.onPress?.());
+    await view.rerender(<HomeScreen />);
+    expect(isOpen()).toBe(false);
+    expect(mockStartCheckIn).not.toHaveBeenCalled();
+    expect(mockCancelCheckIn).not.toHaveBeenCalled();
+    expect(mockConfirmSafe).not.toHaveBeenCalled();
+    // Dropped for good: opening the form by hand shows nothing from Mike.
+    await fireEvent.press(screen.getByLabelText('Open check-in'));
+    expect(destination()).toBe('Old Place');
+    expect(screen.queryByText(NOTICE)).toBeNull();
+    expect(customAlert).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens the prefilled form after Replace, and still starts nothing until the button is pressed', async () => {
+    await render(<HomeScreen />);
+    const replace = alertButtons().find((b) => b.style !== 'cancel')!;
+    await act(async () => replace.onPress?.());
+    expect(isOpen()).toBe(true);
+    expect(destination()).toBe('Lekki');
+    expect(screen.getByLabelText(START)).toBeTruthy();
+    expect(screen.queryByLabelText('Update Timer')).toBeNull();
+    expect(screen.getByText(NOTICE)).toBeTruthy();
+    expect(mockStartCheckIn).not.toHaveBeenCalled();
+    await pressStart();
+    expect(mockStartCheckIn).toHaveBeenCalledWith({ destination: 'Lekki', durationMinutes: 60, notifyContacts: true });
+  });
+});
+
+describe('opening the check-in form normally', () => {
+  it('shows an empty form, the Start Check-In button and no notice', async () => {
+    await render(<HomeScreen />);
+    await fireEvent.press(screen.getByLabelText('Open check-in'));
+    expect(destination()).toBe('');
+    expect(screen.getByLabelText(START)).toBeTruthy();
+    expect(screen.queryByText(NOTICE)).toBeNull();
+    expect(customAlert).not.toHaveBeenCalled();
+  });
+
+  it('still shows Update Timer for a running check-in', async () => {
+    mockCheckIn = { isActive: true, isRestored: true };
+    await render(<HomeScreen />);
+    await fireEvent.press(screen.getByLabelText('Open check-in'));
+    expect(screen.getByLabelText('Update Timer')).toBeTruthy();
+    expect(destination()).toBe('Old Place');
+    expect(screen.queryByText(NOTICE)).toBeNull();
+  });
+});

@@ -134,6 +134,11 @@ export function useSafeCheckIn() {
   const [timeLeftStr, setTimeLeftStr] = useState<string>('');
   const [isExpired, setIsExpired] = useState(false);
   const tickRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  // True once the saved session has been looked up, so callers know whether "no session" is real.
+  const [isRestored, setIsRestored] = useState(false);
+  // The session a new one would replace, readable without re-creating startCheckIn.
+  const sessionRef = useRef<CheckInSession | null>(null);
+  sessionRef.current = session;
 
   // ── Restore persisted session on mount ────────────────────────
   useEffect(() => {
@@ -155,7 +160,7 @@ export function useSafeCheckIn() {
       } catch (e: unknown) {
         console.error('[useSafeCheckIn] Failed to parse restored session:', e);
       }
-    });
+    }).finally(() => setIsRestored(true));
   }, []);
 
   // ── Tick timer every second ────────────────────────────────────
@@ -275,6 +280,11 @@ export function useSafeCheckIn() {
     // Persist so it survives an app restart
     await secureStorage.setItem(STORAGE_KEY, JSON.stringify(newSession));
 
+    // Starting over an existing session: its notifications must not outlive it.
+    const previous = sessionRef.current;
+    sessionRef.current = newSession;
+    if (previous) await cancelCheckInNotifications(previous);
+
     setSession(newSession);
     setIsExpired(false);
   }, []);
@@ -307,5 +317,6 @@ export function useSafeCheckIn() {
     confirmSafe,
     cancelCheckIn,
     isActive: !!session,
-  }), [session, timeLeftStr, isExpired, startCheckIn, confirmSafe, cancelCheckIn]);
+    isRestored,
+  }), [session, isRestored, timeLeftStr, isExpired, startCheckIn, confirmSafe, cancelCheckIn]);
 }

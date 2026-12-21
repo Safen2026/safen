@@ -15,6 +15,7 @@ import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../context/ThemeContext';
 import type { ThemeColors } from '../constants/Theme';
+import { toCheckInForm, DEFAULT_CHECK_IN_MINUTES } from '../lib/prefill';
 import { formatDurationVerbose, formatArrivalDeadline } from '../utils/dateUtils';
 
 // Import newly created subcomponents
@@ -27,6 +28,8 @@ interface SafeCheckInModalProps {
   onClose: () => void;
   onStartCheckIn?: (data: { destination: string; durationMinutes: number; notifyContacts: boolean }) => void;
   initialSession?: { destination: string; notifyContacts: boolean } | null;
+  /** Values Mike prepared. They only fill the form; the user presses Start. */
+  prefill?: { destination: string; minutes: number | null } | null;
 }
 
 export const SafeCheckInModal = ({
@@ -34,6 +37,7 @@ export const SafeCheckInModal = ({
   onClose,
   onStartCheckIn,
   initialSession,
+  prefill,
 }: SafeCheckInModalProps) => {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
@@ -48,7 +52,18 @@ export const SafeCheckInModal = ({
 
   useEffect(() => {
     if (visible) {
-      if (initialSession) {
+      if (prefill) {
+        const form = toCheckInForm(prefill);
+        setDestination(form.destination);
+        if (form.minutes === DEFAULT_CHECK_IN_MINUTES) {
+          setSelectedDuration(DEFAULT_CHECK_IN_MINUTES);
+          setIsCustomMode(false);
+          setCustomMinutes(90);
+        } else {
+          setCustomMinutes(form.minutes);
+          setIsCustomMode(true);
+        }
+      } else if (initialSession) {
         setDestination(initialSession.destination);
         setSelectedDuration(30);
         setIsCustomMode(false);
@@ -59,7 +74,7 @@ export const SafeCheckInModal = ({
         setCustomMinutes(90);
       }
     }
-  }, [visible, initialSession]);
+  }, [visible, initialSession, prefill]);
 
   const [keyboardHeight, setKeyboardHeight] = useState(0);
   useEffect(() => {
@@ -74,6 +89,8 @@ export const SafeCheckInModal = ({
     return () => { showSub.remove(); hideSub.remove(); };
   }, []);
 
+  // A prefilled form starts a new check-in; it never reads as "Update Timer".
+  const isUpdate = !!initialSession && !prefill;
   const effectiveMinutes = isCustomMode ? customMinutes : selectedDuration;
   const isFormValid = destination.trim().length > 0 && effectiveMinutes > 0;
 
@@ -221,7 +238,7 @@ export const SafeCheckInModal = ({
 
           <WatchdogSection 
             deadlineStr={deadlineStr}
-            initialSession={!!initialSession}
+            initialSession={isUpdate}
             colors={colors}
           />
 
@@ -231,6 +248,11 @@ export const SafeCheckInModal = ({
                 {destination.trim().length === 0
                   ? '📍 Enter a destination to continue'
                   : '⏱ Select or set an expected duration'}
+              </Text>
+            )}
+            {!!prefill && (
+              <Text style={[styles.keepOpenNotice, { color: colors.text.primary }]} accessibilityRole="alert">
+                Keep Safen open on screen. If your phone is locked or Safen is closed, nobody is alerted until you open it again.
               </Text>
             )}
             <TouchableOpacity
@@ -251,7 +273,7 @@ export const SafeCheckInModal = ({
               activeOpacity={isFormValid ? 0.88 : 1}
               disabled={!isFormValid}
               accessibilityRole="button"
-              accessibilityLabel={initialSession ? 'Update Timer' : 'Start Check-In'}
+              accessibilityLabel={isUpdate ? 'Update Timer' : 'Start Check-In'}
             >
               <Ionicons
                 name="shield-checkmark-outline"
@@ -261,7 +283,7 @@ export const SafeCheckInModal = ({
                 aria-hidden={true}
               />
               <Text style={[styles.primaryBtnText, { color: '#fff' }]}>
-                {initialSession ? 'Update Timer' : 'Start Check-In'}
+                {isUpdate ? 'Update Timer' : 'Start Check-In'}
               </Text>
             </TouchableOpacity>
             <Text style={[styles.captionText, { color: colors.text.secondary }]}>
@@ -358,6 +380,13 @@ const getStyles = (colors: ThemeColors) =>
     primaryBtnText: {
       fontSize: 16,
       fontWeight: '700',
+    },
+    keepOpenNotice: {
+      fontSize: 13,
+      fontWeight: '600',
+      lineHeight: 18,
+      textAlign: 'center',
+      marginBottom: 16,
     },
     captionText: {
       fontSize: 11,

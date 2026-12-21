@@ -11,6 +11,31 @@
  * All native modules are mocked.
  */
 
+import { act, renderHook, waitFor } from '@testing-library/react-native';
+import { useSafeCheckIn } from '../../src/hooks/useSafeCheckIn';
+import { secureStorage } from '../../src/lib/secureStorage';
+import { Notifications } from '../../src/lib/expoNotifications';
+
+jest.mock('../../src/lib/secureStorage', () => ({
+  secureStorage: { getItem: jest.fn(), setItem: jest.fn(), removeItem: jest.fn() },
+}));
+jest.mock('../../src/lib/expoNotifications', () => ({
+  isExpoGo: false,
+  Notifications: {
+    AndroidImportance: { HIGH: 4 },
+    setNotificationChannelAsync: jest.fn(),
+    scheduleNotificationAsync: jest.fn(),
+    cancelScheduledNotificationAsync: jest.fn(),
+  },
+}));
+jest.mock('../../src/lib/notifications', () => ({
+  notifyCheckInMissed: jest.fn(),
+  notifyCheckInReminder: jest.fn(),
+  notifyCheckInDeadline: jest.fn(),
+}));
+
+jest.setTimeout(30000);
+
 // ── Replicate the formatTimeLeft logic ────────────────────────────────────────
 // This is intentionally a copy of the private function in useSafeCheckIn.ts.
 // If the logic ever changes in the source, this test will catch a regression.
@@ -249,5 +274,55 @@ describe('notification scheduling guards', () => {
       const deadlineAt = now - 1000;
       expect(shouldScheduleReminder(deadlineAt, now)).toBe(false);
     });
+  });
+});
+
+// ─── The real hook: starting over an existing session ─────────────────────────
+describe('useSafeCheckIn (real hook)', () => {
+  const schedule = Notifications!.scheduleNotificationAsync as jest.Mock;
+  const cancel = Notifications!.cancelScheduledNotificationAsync as jest.Mock;
+  const data = { destination: 'Ikeja Mall', durationMinutes: 60, notifyContacts: true };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    (secureStorage.getItem as jest.Mock).mockResolvedValue(null);
+    (secureStorage.setItem as jest.Mock).mockResolvedValue(undefined);
+    (secureStorage.removeItem as jest.Mock).mockResolvedValue(undefined);
+    cancel.mockResolvedValue(undefined);
+    let n = 0;
+    schedule.mockImplementation(async () => `notif-${++n}`);
+  });
+
+  it("cancels the OLD session's notifications, and only those, when a new one starts", async () => {
+    const { result } = await renderHook(() => useSafeCheckIn());
+    await act(async () => { await result.current.startCheckIn(data); });
+    expect(cancel).not.toHaveBeenCalled();
+    const old = result.current.session!;
+    expect([old.reminderNotifId, old.deadlineNotifId, old.contactAlertNotifId]).toEqual(['notif-1', 'notif-2', 'notif-3']);
+
+    await act(async () => { await result.current.startCheckIn({ ...data, destination: 'Airport' }); });
+
+    expect(cancel.mock.calls.map((c) => c[0]).sort()).toEqual(['notif-1', 'notif-2', 'notif-3']);
+    expect(result.current.session?.destination).toBe('Airport');
+    expect(result.current.session?.deadlineNotifId).toBe('notif-5');
+  });
+
+  it('cancels nothing on the first start', async () => {
+    const { result } = await renderHook(() => useSafeCheckIn());
+    await act(async () => { await result.current.startCheckIn(data); });
+    expect(cancel).not.toHaveBeenCalled();
+  });
+
+  it('reports when the saved session has been looked up', async () => {
+    const { result } = await renderHook(() => useSafeCheckIn());
+    await waitFor(() => expect(result.current.isRestored).toBe(true));
+  });
+
+  it('reports isRestored with the restored session already in place', async () => {
+    const saved = { ...data, startedAt: Date.now(), deadlineAt: Date.now() + 3_600_000, deadlineNotifId: 'saved-1' };
+    (secureStorage.getItem as jest.Mock).mockResolvedValue(JSON.stringify(saved));
+    const { result } = await renderHook(() => useSafeCheckIn());
+    await waitFor(() => expect(result.current.isRestored).toBe(true));
+    expect(result.current.isActive).toBe(true);
   });
 });

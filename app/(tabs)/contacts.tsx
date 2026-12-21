@@ -1,5 +1,5 @@
 import { customAlert } from '../../src/utils/customAlert';
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { View, Text, StyleSheet, TouchableOpacity, FlatList } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -17,6 +17,7 @@ import { ActiveTripShareCard } from '../../src/components/ActiveTripShareCard';
 import { ContactDetailsModal, Contact } from '../../src/components/ContactDetailsModal';
 import { useContacts } from '../../src/hooks/useContacts';
 import { isValidPhone } from '../../src/utils/contactUtils';
+import { onPrefill, takePrefill, toContactForm } from '../../src/lib/prefill';
 import { ContactCard } from '../../src/components/contacts/ContactCard';
 import { ContactListEmptyState } from '../../src/components/contacts/ContactListEmptyState';
 import { AddEditContactSheet, FormData, EMPTY_FORM } from '../../src/components/contacts/AddEditContactSheet';
@@ -78,27 +79,54 @@ export default function ContactsScreen() {
     visible: false, contact: null,
   });
 
+  // An add-form request (the openAdd route, or a contact Mike prepared) waits
+  // here until contacts have loaded, so the limit check sees the real count.
+  const [pendingAdd, setPendingAdd] = useState<FormData | null>(null);
+  const isFocusedRef = useRef(false);
+
+  const takeContactPrefill = useCallback(() => {
+    const prefill = takePrefill('contact');
+    if (prefill) setPendingAdd(toContactForm(prefill));
+  }, []);
+
   useFocusEffect(
     useCallback(() => {
+      isFocusedRef.current = true;
       fetchContacts();
       if (openAdd === 'true') {
-        setInitialForm(EMPTY_FORM);
-        setEditingContact(null);
-        setSheetVisible(true);
+        setPendingAdd(EMPTY_FORM);
         router.setParams({ openAdd: undefined });
       }
-    }, [fetchContacts, openAdd, router])
+      takeContactPrefill();
+      return () => { isFocusedRef.current = false; };
+    }, [fetchContacts, openAdd, router, takeContactPrefill])
   );
 
-  const openAddSheet = useCallback(() => {
+  // A prefill can also arrive while this screen is already open.
+  useEffect(
+    () => onPrefill('contact', () => { if (isFocusedRef.current) takeContactPrefill(); }),
+    [takeContactPrefill]
+  );
+
+  const openAddWith = useCallback((form: FormData) => {
     if (contacts.length >= MAX_CONTACTS) {
       customAlert('Limit Reached', `You can only add up to ${MAX_CONTACTS} emergency contacts.`);
       return;
     }
     setEditingContact(null);
-    setInitialForm(EMPTY_FORM);
+    setInitialForm(form);
     setSheetVisible(true);
   }, [contacts.length]);
+
+  const openAddSheet = useCallback(() => openAddWith(EMPTY_FORM), [openAddWith]);
+
+  useEffect(() => {
+    if (!pendingAdd || loading) return;
+    setPendingAdd(null);
+    // A form the user already has open is never replaced.
+    if (sheetVisible) return;
+    openAddWith(pendingAdd);
+  }, [pendingAdd, loading, sheetVisible, openAddWith]);
 
   const openEditSheet = useCallback((contact: Contact) => {
     setSelectedContact(null);
