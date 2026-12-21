@@ -53,6 +53,9 @@ export function useAlert() {
   const [broadcastScope, setBroadcastScopeState] = useState<BroadcastScope>('both');
   const [isEscalating, setIsEscalating] = useState(false);
   const isTriggeringRef = useRef(false);
+  const activeAlertRef = useRef(activeAlert);
+  activeAlertRef.current = activeAlert;
+  const sessionUserId = useSession()?.user?.id;
 
   // Load user's default broadcast scope preference from storage
   useEffect(() => {
@@ -68,13 +71,14 @@ export function useAlert() {
     await setStoredBroadcastScope(scope);
   }, []);
 
-  // Re-hydrate any active alert from the DB on mount (covers app restarts).
+  // Re-hydrate any active alert from the DB at app start and whenever a user signs in.
   useEffect(() => {
+    if (!sessionUserId || activeAlertRef.current?.userId === sessionUserId) return;
     let isMounted = true;
     const fetchActiveAlert = async () => {
       const { data: { session } } = await supabase.auth.getSession();
       const user = session?.user;
-      if (!user) return;
+      if (user?.id !== sessionUserId) return;
 
       const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
 
@@ -108,21 +112,18 @@ export function useAlert() {
           ? data.broadcast_scope
           : null;
         const resolvedScope: BroadcastScope = dbScope ?? (storedScope === 'contacts_only' ? 'contacts_only' : 'both');
-        setActiveAlert({
-          id: data.id,
-          userId: user.id,
-          type: data.type as AlertType,
-          scope: resolvedScope,
-        });
+        // Too late if the user changed, or an SOS was sent or is being sent.
+        if (!isMounted || isTriggeringRef.current) return;
+        const { id, type } = data;
+        setActiveAlert((prev) => prev ?? { id, userId: user.id, type: type as AlertType, scope: resolvedScope });
       }
     };
     fetchActiveAlert();
     return () => { isMounted = false; };
-  }, []);
+  }, [sessionUserId]);
 
   // Drop an alert left in memory by another user, or triggerAlert would treat
   // the new user's SOS as already active and send nothing.
-  const sessionUserId = useSession()?.user?.id;
   useEffect(() => {
     if (activeAlert && sessionUserId && sessionUserId !== activeAlert.userId) setActiveAlert(null);
   }, [activeAlert, sessionUserId]);
@@ -369,16 +370,18 @@ export function useAlert() {
     const { data: { session } } = await supabase.auth.getSession();
     const actorId = session?.user?.id ?? null;
 
-    const { error } = await supabase
+    const { data: cancelledRows, error } = await supabase
       .from('alerts')
       .update({
         status: 'cancelled',
         resolved_at: new Date().toISOString(),
       })
-      .eq('id', cancelledAlertId);
+      .eq('id', cancelledAlertId)
+      .select('id');
 
     setLoading(false);
-    if (error) return false;
+    // Row-level security hides a row it won't update, without returning an error.
+    if (error || !cancelledRows?.length) return false;
 
     await stopBackgroundLocationTracking();
 
@@ -410,6 +413,9 @@ export function useAlert() {
 
     return true;
   }, [activeAlert]);
+
+  /** Clears the alert on this device only. It stays active on the server and loads again after sign-in. */
+  const forgetActiveAlert = useCallback(() => setActiveAlert(null), []);
 
   // ── Layer 3: Escalate to Community ──────────────────────────────────────
   const escalateToCommunity = useCallback(async (): Promise<boolean> => {
@@ -480,6 +486,7 @@ export function useAlert() {
     escalateToCommunity,
     triggerAlert,
     cancelAlert,
+    forgetActiveAlert,
   }), [
     loading,
     loadingMessage,
@@ -490,6 +497,7 @@ export function useAlert() {
     escalateToCommunity,
     triggerAlert,
     cancelAlert,
+    forgetActiveAlert,
   ]);
 }
 

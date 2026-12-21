@@ -29,6 +29,7 @@ interface AlertContextValue {
   escalateToCommunity: () => Promise<boolean>;
   triggerAlert: (type: AlertType, description?: string, customScope?: BroadcastScope) => Promise<AlertResult>;
   cancelAlert: () => Promise<boolean>;
+  forgetActiveAlert: () => void;
 }
 
 // ── Context ───────────────────────────────────────────────────────────────────

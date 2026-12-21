@@ -62,7 +62,7 @@ jest.mock('expo-router', () => {
   const { SOSButton: Button } = jest.requireActual('../../src/components/SOSButton');
   const Stack = () => <><Button /><Button /></>;
   Stack.Screen = () => null;
-  return { Stack };
+  return { Stack, router: { replace: jest.fn() } };
 });
 jest.mock('@react-navigation/native', () => ({
   ThemeProvider: ({ children }: { children: React.ReactNode }) => children,
@@ -126,6 +126,7 @@ function fakeAlert({ initial = null as ActiveAlert | null, result = 'ok' as Aler
         if (cancelOk) setActiveAlert(null);
         return cancelOk;
       },
+      forgetActiveAlert: jest.fn(),
     };
   });
 }
@@ -376,16 +377,5 @@ describe('RootLayout', () => {
     expect(screen.queryByText(EMERGENCY_SCREEN)).toBeNull();
     expect(mockRecorderUnmounted).toHaveBeenCalledTimes(1);
     expect(cancelAlert).not.toHaveBeenCalled();
-  });
-
-  it('reports a failed cancel, not a success, without a session', async () => {
-    fakeAlert({ initial: ALERT });
-    await renderRoot(USER_1);
-    await changeSession('SIGNED_OUT', null);
-    await cancelSos();
-
-    expect(customAlert).toHaveBeenCalledWith('Error', 'Could not cancel SOS. Please try again.');
-    expect(showToast).not.toHaveBeenCalled();
-    expect(screen.getAllByText(EMERGENCY_SCREEN)).toHaveLength(1);
   });
 });

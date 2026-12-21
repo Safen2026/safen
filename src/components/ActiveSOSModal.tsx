@@ -30,6 +30,8 @@ interface ActiveSOSModalProps {
   alertId: string;
   smsMode: boolean;
   onCancel: () => Promise<boolean>;
+  /** Replaces onCancel while signed out, when the SOS cannot be cancelled. */
+  onSignedOutCancel?: () => Promise<void>;
   scope?: BroadcastScope;
 }
 
@@ -38,6 +40,7 @@ export const ActiveSOSModal = React.memo(({
   alertId,
   smsMode,
   onCancel,
+  onSignedOutCancel,
   scope,
 }: ActiveSOSModalProps) => {
   const insets = useSafeAreaInsets();
@@ -173,6 +176,12 @@ export const ActiveSOSModal = React.memo(({
 
   const handleConfirmCancel = useCallback(async () => {
     setLoadingCancel(true);
+    if (onSignedOutCancel) {
+      setShowCancelModal(false);
+      await onSignedOutCancel();
+      setLoadingCancel(false);
+      return;
+    }
     stopRecording();
 
     // Give the camera a brief moment to flush the video to disk
@@ -186,7 +195,7 @@ export const ActiveSOSModal = React.memo(({
     } else {
       setShowCancelModal(false);
     }
-  }, [onCancel, stopRecording]);
+  }, [onCancel, onSignedOutCancel, stopRecording]);
 
   const isVideoPhase = phase === 'recording_video_audio';
 
