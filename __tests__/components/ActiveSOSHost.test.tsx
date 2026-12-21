@@ -4,11 +4,13 @@
  * second recording.
  */
 import React from 'react';
-import { Animated } from 'react-native';
+import { Animated, Dimensions } from 'react-native';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import type { Session } from '@supabase/supabase-js';
 import { ActiveSOSHost } from '../../src/components/ActiveSOSHost';
 import { SOSButton } from '../../src/components/SOSButton';
 import { AlertProvider } from '../../src/context/AlertContext';
+import { SessionContext } from '../../src/context/SessionContext';
 import { HapticsProvider } from '../../src/context/HapticsContext';
 import { useAlert, type ActiveAlert, type AlertResult } from '../../src/hooks/useAlert';
 import { getAuthSessionWithOfflineFallback } from '../../src/lib/supabase';
@@ -20,17 +22,27 @@ jest.setTimeout(30000);
 
 const mockStartRecording = jest.fn();
 const mockStopRecording = jest.fn();
+const mockRecorderMounted = jest.fn();
+const mockRecorderUnmounted = jest.fn();
+let mockAuthChange: (event: string, session: unknown) => void;
 
 jest.mock('../../src/hooks/useAlert', () => ({ useAlert: jest.fn() }));
 jest.mock('../../src/hooks/useEmergencyRecording', () => ({
-  useEmergencyRecording: () => ({
-    phase: 'recording_video_audio',
-    durationSeconds: 0,
-    startRecording: mockStartRecording,
-    stopRecording: mockStopRecording,
-    bindCameraRef: jest.fn(),
-    onCameraReady: jest.fn(),
-  }),
+  useEmergencyRecording: () => {
+    // The real hook stops everything when it unmounts.
+    jest.requireActual('react').useEffect(() => {
+      mockRecorderMounted();
+      return mockRecorderUnmounted;
+    }, []);
+    return {
+      phase: 'recording_video_audio',
+      durationSeconds: 0,
+      startRecording: mockStartRecording,
+      stopRecording: mockStopRecording,
+      bindCameraRef: jest.fn(),
+      onCameraReady: jest.fn(),
+    };
+  },
 }));
 jest.mock('../../src/components/SOSFeed', () => ({ SOSFeed: () => null }));
 jest.mock('../../src/utils/toast', () => ({ showToast: jest.fn(), toastRef: { current: null } }));
@@ -60,7 +72,12 @@ jest.mock('@react-navigation/native', () => ({
 jest.mock('../../src/lib/supabase', () => ({
   getAuthSessionWithOfflineFallback: jest.fn(),
   supabase: {
-    auth: { onAuthStateChange: () => ({ data: { subscription: { unsubscribe: jest.fn() } } }) },
+    auth: {
+      onAuthStateChange: (callback: typeof mockAuthChange) => {
+        mockAuthChange = callback;
+        return { data: { subscription: { unsubscribe: jest.fn() } } };
+      },
+    },
   },
 }));
 jest.mock('../../src/context/NotificationsContext', () => ({
@@ -72,19 +89,27 @@ jest.mock('../../src/hooks/useAppUpdates', () => ({
 }));
 jest.mock('../../src/services/backgroundLocation', () => ({}));
 
-const ALERT: ActiveAlert = { id: 'alert-1', type: 'sos', scope: 'both' };
+const USER_1 = { user: { id: 'user-1' } } as Session;
+const USER_2 = { user: { id: 'user-2' } } as Session;
+const ALERT: ActiveAlert = { id: 'alert-1', userId: 'user-1', type: 'sos', scope: 'both' };
 const SOS_BUTTON = 'Swipe right to trigger SOS';
 const EMERGENCY_SCREEN = 'EMERGENCY SOS';
 
 const triggerAlert = jest.fn();
 const cancelAlert = jest.fn();
 
+let setAlert: (alert: ActiveAlert | null) => void;
+let setSending: (sending: boolean) => void;
+
 /** Stands in for useAlert with real React state, so every consumer sees the same alert. */
-function fakeAlert({ initial = null as ActiveAlert | null, result = 'ok' as AlertResult, cancelOk = true } = {}) {
+function fakeAlert({ initial = null as ActiveAlert | null, result = 'ok' as AlertResult, cancelOk = true, sending = false } = {}) {
   (useAlert as jest.Mock).mockImplementation(() => {
     const [activeAlert, setActiveAlert] = React.useState(initial);
+    const [loading, setLoading] = React.useState(sending);
+    setAlert = setActiveAlert;
+    setSending = setLoading;
     return {
-      loading: false,
+      loading,
       loadingMessage: null,
       activeAlert,
       broadcastScope: 'both',
@@ -108,11 +133,13 @@ function fakeAlert({ initial = null as ActiveAlert | null, result = 'ok' as Aler
 const renderHostWithTwoButtons = () =>
   render(
     <HapticsProvider>
-      <AlertProvider>
-        <SOSButton />
-        <SOSButton />
-        <ActiveSOSHost />
-      </AlertProvider>
+      <SessionContext.Provider value={USER_1}>
+        <AlertProvider>
+          <SOSButton />
+          <SOSButton />
+          <ActiveSOSHost />
+        </AlertProvider>
+      </SessionContext.Provider>
     </HapticsProvider>
   );
 
@@ -121,6 +148,33 @@ async function triggerFrom(index: number) {
   const thumb = screen.getAllByLabelText(SOS_BUTTON)[index];
   await act(async () => {
     thumb.props.onAccessibilityAction({ nativeEvent: { actionName: 'activate' } });
+  });
+}
+
+/** A full left-to-right drag through the thumb's real pan responder. */
+async function swipe(index: number) {
+  const thumb = () => screen.getAllByLabelText(SOS_BUTTON)[index].props;
+  const touch = (x: number, time: number) => ({
+    nativeEvent: { touches: [{}] },
+    touchHistory: {
+      numberActiveTouches: 1,
+      indexOfSingleActiveTouch: 0,
+      mostRecentTimeStamp: time,
+      touchBank: [{
+        touchActive: true, currentTimeStamp: time,
+        currentPageX: x, currentPageY: 0, previousPageX: 0, previousPageY: 0,
+      }],
+    },
+  });
+  await act(async () => {
+    const start = touch(20, 2);
+    const end = touch(Dimensions.get('window').width, 3);
+    thumb().onStartShouldSetResponderCapture(touch(0, 1));
+    thumb().onMoveShouldSetResponderCapture(start);
+    if (!thumb().onMoveShouldSetResponder(start)) return;
+    thumb().onResponderGrant(start);
+    thumb().onResponderMove(end);
+    thumb().onResponderRelease(end);
   });
 }
 
@@ -137,6 +191,10 @@ beforeEach(() => {
   jest.clearAllMocks();
   // The slider and sonar loops never end, which keeps act() from settling.
   jest.spyOn(Animated, 'loop').mockReturnValue({ start: jest.fn(), stop: jest.fn(), reset: jest.fn() });
+  // Springs finish at once, so a released swipe triggers without waiting on frames.
+  jest.spyOn(Animated, 'spring').mockReturnValue({
+    start: (done?: Animated.EndCallback) => done?.({ finished: true }), stop: jest.fn(), reset: jest.fn(),
+  });
   fakeAlert();
 });
 
@@ -211,7 +269,46 @@ describe('ActiveSOSHost with two SOS buttons', () => {
   });
 });
 
+describe('SOSButton mounted while swipes are blocked', () => {
+  it('works after the active alert is cancelled, and not before', async () => {
+    fakeAlert({ initial: ALERT });
+    await renderHostWithTwoButtons();
+    await swipe(1);
+    expect(triggerAlert).not.toHaveBeenCalled();
+
+    await cancelSos();
+    await swipe(1);
+
+    expect(triggerAlert).toHaveBeenCalledTimes(1);
+    expect(screen.getAllByText(EMERGENCY_SCREEN)).toHaveLength(1);
+  });
+
+  it('works after sending fails, and not before', async () => {
+    fakeAlert({ sending: true });
+    await renderHostWithTwoButtons();
+    await swipe(1);
+    expect(triggerAlert).not.toHaveBeenCalled();
+
+    await act(async () => setSending(false));
+    await swipe(1);
+
+    expect(triggerAlert).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores a swipe on a button mounted before the alert', async () => {
+    await renderHostWithTwoButtons();
+    await swipe(0);
+    expect(triggerAlert).toHaveBeenCalledTimes(1);
+
+    await swipe(1);
+    expect(triggerAlert).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('RootLayout', () => {
+  const changeSession = (event: string, session: Session | null) =>
+    act(async () => mockAuthChange(event, session));
+
   const renderRoot = async (session: unknown) => {
     (getAuthSessionWithOfflineFallback as jest.Mock).mockResolvedValue(session);
     await render(<RootLayout />);
@@ -221,7 +318,7 @@ describe('RootLayout', () => {
 
   it('mounts the emergency screen once for a signed-in user', async () => {
     fakeAlert({ initial: ALERT });
-    await renderRoot({ user: { id: 'user-1' } });
+    await renderRoot(USER_1);
 
     expect(screen.getAllByText(EMERGENCY_SCREEN)).toHaveLength(1);
     expect(mockStartRecording).toHaveBeenCalledTimes(1);
@@ -232,6 +329,63 @@ describe('RootLayout', () => {
     await renderRoot(null);
 
     expect(screen.queryByText(EMERGENCY_SCREEN)).toBeNull();
+    expect(mockRecorderMounted).not.toHaveBeenCalled();
     expect(mockStartRecording).not.toHaveBeenCalled();
+  });
+
+  it('keeps the screen open and recording when the session is lost', async () => {
+    fakeAlert({ initial: ALERT });
+    await renderRoot(USER_1);
+    await changeSession('SIGNED_OUT', null);
+
+    expect(screen.getAllByText(EMERGENCY_SCREEN)).toHaveLength(1);
+    expect(mockStartRecording).toHaveBeenCalledTimes(1);
+    expect(mockStopRecording).not.toHaveBeenCalled();
+    expect(mockRecorderUnmounted).not.toHaveBeenCalled();
+  });
+
+  it('opens nothing for an alert that appears after the session is lost', async () => {
+    await renderRoot(USER_1);
+    await changeSession('SIGNED_OUT', null);
+    await act(async () => setAlert(ALERT));
+
+    expect(screen.queryByText(EMERGENCY_SCREEN)).toBeNull();
+    expect(mockStartRecording).not.toHaveBeenCalled();
+  });
+
+  it('needs a session again once the open alert has ended', async () => {
+    fakeAlert({ initial: ALERT });
+    await renderRoot(USER_1);
+    await changeSession('SIGNED_OUT', null);
+    await act(async () => setAlert(null));
+    expect(screen.queryByText(EMERGENCY_SCREEN)).toBeNull();
+
+    await act(async () => setAlert({ ...ALERT, id: 'alert-2' }));
+    expect(screen.queryByText(EMERGENCY_SCREEN)).toBeNull();
+
+    await changeSession('SIGNED_IN', USER_1);
+    expect(screen.getAllByText(EMERGENCY_SCREEN)).toHaveLength(1);
+  });
+
+  it("closes the screen and stops recording when a different user signs in", async () => {
+    fakeAlert({ initial: ALERT });
+    await renderRoot(USER_1);
+    await changeSession('SIGNED_OUT', null);
+    await changeSession('SIGNED_IN', USER_2);
+
+    expect(screen.queryByText(EMERGENCY_SCREEN)).toBeNull();
+    expect(mockRecorderUnmounted).toHaveBeenCalledTimes(1);
+    expect(cancelAlert).not.toHaveBeenCalled();
+  });
+
+  it('reports a failed cancel, not a success, without a session', async () => {
+    fakeAlert({ initial: ALERT });
+    await renderRoot(USER_1);
+    await changeSession('SIGNED_OUT', null);
+    await cancelSos();
+
+    expect(customAlert).toHaveBeenCalledWith('Error', 'Could not cancel SOS. Please try again.');
+    expect(showToast).not.toHaveBeenCalled();
+    expect(screen.getAllByText(EMERGENCY_SCREEN)).toHaveLength(1);
   });
 });

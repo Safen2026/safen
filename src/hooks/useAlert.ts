@@ -13,6 +13,7 @@ import {
   isOnline,
   sendEmergencySms,
 } from '../lib/emergencySms';
+import { useSession } from '../context/SessionContext';
 import { getUserDisplayName } from '../utils/userUtils';
 import {
   type BroadcastScope,
@@ -33,6 +34,8 @@ export type AlertResult = 'ok' | 'sms' | 'no_contacts' | false;
 
 export type ActiveAlert = {
   id: string;
+  /** Who raised it. The alert outlives a lost session, so the next user may be someone else. */
+  userId: string;
   type: AlertType;
   scope: BroadcastScope;
 };
@@ -107,6 +110,7 @@ export function useAlert() {
         const resolvedScope: BroadcastScope = dbScope ?? (storedScope === 'contacts_only' ? 'contacts_only' : 'both');
         setActiveAlert({
           id: data.id,
+          userId: user.id,
           type: data.type as AlertType,
           scope: resolvedScope,
         });
@@ -115,6 +119,13 @@ export function useAlert() {
     fetchActiveAlert();
     return () => { isMounted = false; };
   }, []);
+
+  // Drop an alert left in memory by another user, or triggerAlert would treat
+  // the new user's SOS as already active and send nothing.
+  const sessionUserId = useSession()?.user?.id;
+  useEffect(() => {
+    if (activeAlert && sessionUserId && sessionUserId !== activeAlert.userId) setActiveAlert(null);
+  }, [activeAlert, sessionUserId]);
 
   // ── Live location tracking (foreground & background) ─────────────────────
   // While an SOS is active, continuously push coordinates and log breadcrumbs
@@ -299,7 +310,7 @@ export function useAlert() {
     await AsyncStorage.setItem(`@safen_active_alert_scope_${data.id}`, effectiveScope).catch((err) => {
       console.warn('[useAlert] Failed to persist alert scope to storage:', err);
     });
-    setActiveAlert({ id: data.id, type, scope: effectiveScope });
+    setActiveAlert({ id: data.id, userId: user.id, type, scope: effectiveScope });
 
     // Insert initial event into the feed (fire-and-forget)
     supabase.from('sos_events').insert({

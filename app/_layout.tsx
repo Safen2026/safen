@@ -130,7 +130,7 @@ function RootNavigator({ loading, session }: { loading: boolean; session: Sessio
       </NavThemeProvider>
       <TopToast ref={toastRef} />
       <CustomAlertModal ref={customAlertRef} />
-      {session ? <ActiveSOSHost /> : null}
+      <ActiveSOSHost />
       
       {/* Global In-App OTA Update Prompt */}
       <AppUpdateModal 

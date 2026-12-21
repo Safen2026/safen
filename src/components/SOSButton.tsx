@@ -160,11 +160,15 @@ export const SOSButton = React.memo(() => {
   const handleOpenScopeModal = useCallback(() => setShowScopeModal(true), []);
   const handleCloseScopeModal = useCallback(() => setShowScopeModal(false), []);
 
+  // The pan responder is created once, so it reads the current state through a ref.
+  const swipeBlockedRef = useRef(false);
+  swipeBlockedRef.current = isActivated || loading;
+
   const panResponder = useRef(
     PanResponder.create({
       onStartShouldSetPanResponder: () => false,
       onMoveShouldSetPanResponder: (_, g) =>
-        !isActivated && !loading && Math.abs(g.dx) > 5 && Math.abs(g.dx) > Math.abs(g.dy),
+        !swipeBlockedRef.current && Math.abs(g.dx) > 5 && Math.abs(g.dx) > Math.abs(g.dy),
       onPanResponderTerminationRequest: () => false,
       onPanResponderMove: (_, g) => {
         if (g.dx > 0) {
