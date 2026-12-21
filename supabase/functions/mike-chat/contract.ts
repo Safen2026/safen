@@ -4,7 +4,7 @@
 // ModelReply that has passed through them. Mike prepares actions; the user confirms.
 
 import {
-  scrubNumbers, singleNumberKey, type Typed, typedNumbers, typedReference,
+  NUMBER_REMOVED, scrubNumbers, singleNumberKey, type Typed, typedNumbers, typedReference,
 } from "./phoneNumbers.ts";
 
 export type GuidanceTopic = "kidnap_threat" | "robbery" | "accident" | "fire";
@@ -160,9 +160,10 @@ function fail(error: string): { ok: false; error: string } {
  *
  * Number clean-up (Claude must never invent a number a user might dial), done by
  * the shared finder in phoneNumbers.ts, on the text and on every action string:
- *  - a phone number the user did not type (compared as a whole number, in any
- *    format) and a known emergency short code with a cue in its sentence are
- *    replaced by "112" in `text`, and deleted from action strings;
+ *  - a phone number or emergency code the user did not type becomes
+ *    "[number removed]" in `text`, no other word changes, and the 112 card is
+ *    added so the user still has a number to call;
+ *  - in action strings such a number is deleted;
  *  - dates, money, times, coordinates, counts, units and 112 itself are untouched.
  * Strings are cleaned first and capped afterwards, so a cap cannot leave a stub.
  */
@@ -175,8 +176,13 @@ export function parseReply(raw: string, userText: string): ModelReply | null {
   }
   if (!isRecord(data)) return null;
   const typed = typedNumbers(userText);
-  const rawText = clean(data.text, MAX_TEXT, (s) => scrubNumbers(s, typed, "replace"));
-  if (rawText === null) return null;
+  let marked = false;
+  const text = clean(data.text, MAX_TEXT, (s) => {
+    const out = scrubNumbers(s, typed, "mark");
+    marked = out !== s;
+    return out;
+  });
+  if (text === null) return null;
   if (typeof data.immediate_danger !== "boolean") return null;
 
   const actions: MikeAction[] = [];
@@ -186,24 +192,33 @@ export function parseReply(raw: string, userText: string): ModelReply | null {
   }
 
   return {
-    text: rawText,
+    text,
     immediate_danger: data.immediate_danger,
     guidance_topic: oneOf(data.guidance_topic, GUIDANCE_TOPICS),
     wants_updates: data.wants_updates === true,
-    actions: capActions(actions),
+    actions: capActions(actions, marked),
   };
 }
 
-/** At most 3 actions, but a returned show_sos is never lost to the cap. */
-function capActions(actions: MikeAction[]): MikeAction[] {
-  const capped = actions.slice(0, MAX_ACTIONS);
-  if (actions.some((a) => a.type === "show_sos") && !capped.some((a) => a.type === "show_sos")) {
-    capped[MAX_ACTIONS - 1] = { type: "show_sos" };
+/**
+ * At most 3 actions, but a returned show_sos is never lost to the cap, and neither
+ * is the 112 helpline, which is added here when a number was marked in the text.
+ */
+function capActions(actions: MikeAction[], needs112: boolean): MikeAction[] {
+  const keep: MikeAction[] = actions.filter((a) => a.type === "show_sos").slice(0, 1);
+  if (needs112) {
+    keep.push(actions.find((a) => a.type === "show_helpline" && a.state_code === null) ??
+      { type: "show_helpline", state_code: null });
   }
-  return capped;
+  const capped = actions.slice(0, MAX_ACTIONS);
+  const missing = keep.filter((a) => !capped.includes(a));
+  while (capped.length + missing.length > MAX_ACTIONS) {
+    capped.splice(capped.findLastIndex((a) => !keep.includes(a)), 1);
+  }
+  return [...capped, ...missing];
 }
 
-/** A free-text field: untyped numbers removed (never replaced by 112), then capped. */
+/** A free-text field: untyped numbers removed (with no mark left behind), then capped. */
 function field(v: unknown, max: number, typed: Typed): string | null {
   return clean(v, max, (s) => scrubNumbers(s, typed, "remove"));
 }
@@ -303,8 +318,15 @@ function clean(v: unknown, max: number, fix?: (s: string) => string): string | n
   if (typeof v !== "string") return null;
   let t = v.trim();
   if (fix) t = fix(t).trim(); // clean first, then cap
-  t = t.slice(0, max).trim();
+  if (t.length > max) t = withoutCutMark(t.slice(0, max)).trim();
   return t === "" ? null : t;
+}
+
+/** Drops a NUMBER_REMOVED mark that the length cap cut in half. */
+function withoutCutMark(t: string): string {
+  const i = t.lastIndexOf("[");
+  const tail = t.slice(i);
+  return i >= 0 && tail !== NUMBER_REMOVED && NUMBER_REMOVED.startsWith(tail) ? t.slice(0, i) : t;
 }
 
 function oneOf<T extends string>(v: unknown, allowed: readonly T[]): T | null {

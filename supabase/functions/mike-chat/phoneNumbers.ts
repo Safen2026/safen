@@ -1,36 +1,27 @@
 // One shared finder for phone numbers, used on Claude's replies AND on the
-// user's own words, so both sides agree on what a number is.
+// user's own words, so both sides agree on what a number is. It never judges
+// what a sentence means: it marks a number, and every other character stays.
 //
-// Pipeline:
-//  1. Normalise (NFKC, zero-width characters removed, dash and space variants
-//     unified), keeping a map back to the original string. The visible text only
-//     changes where a number is replaced.
-//  2. Split every run of digits (tolerant separators: space - . / and brackets;
-//     never a comma or a line break) into tokens and label them left to right:
-//       date | phone | list marker ("1." "2)") | ratio ("24/7") | known code |
-//       counted ("24 hours") | other
-//     A phone is complete only at an exact digit count (see phoneAt). "other"
-//     tokens stuck to a phone are absorbed and make that phone ambiguous: it is
-//     replaced in a reply and never matches what the user typed.
-//  3. Short codes: a known code (SHORT_CODES), or a number right after a contact
-//     verb, unless it is money, a unit, a count, a street/room/case/bus number or
-//     negated ("do not dial 911", "911 does not work").
-//  4. Replies only: a sentence that tells people not to use 112, or that 112
-//     does not work, is removed; "112 or 112" collapses to one 112.
-//
-// Known conflicts, resolved towards never showing an invented number:
-//  - "Call 911 people will help" is replaced but "Call 122 residents" is kept:
-//    "people" counts only when no verb follows; residents, suspects, patients
-//    and similar nouns are always counts.
-//  - "Call #199" is replaced but "Order #199 shipped" is kept (order/case/section).
+//  1. Normalise (NFKC, zero-width characters, dashes, spaces), with a map back
+//     to the original string.
+//  2. Long phone numbers: split each run of digits into dates, phones, list
+//     markers, ratios, codes and counts. Digits stuck to a phone that are none
+//     of these make it ambiguous: marked in a reply, never matched to the user.
+//  3. Short codes, unless notACode (money, counts, units, places, IDs, rates):
+//     - a known code with a contact or agency word in its own sentence, or
+//       leading the sentence after one ("Call 112. Or 199.");
+//     - any other 3 to 5 digits only when attached to such a word ("call 627").
 
 /** Real emergency or police codes. 112 is deliberately absent: it is the answer. */
 export const SHORT_CODES: ReadonlySet<string> = new Set([
   "199", "767", "122", "911", "999", "123", "117", "119", "110", "000",
 ]);
 
+/** What an untrusted number becomes in a reply the user reads. */
+export const NUMBER_REMOVED = "[number removed]";
+
 export interface Typed { keys: Set<string>; shorts: Set<string>; text: string }
-export type ScrubMode = "replace" | "remove";
+export type ScrubMode = "mark" | "remove";
 
 // ── normalisation with a map back to the original ────────────────────────────
 
@@ -62,54 +53,119 @@ function normalise(src: string): Norm {
   return { text: out.join(""), from, to };
 }
 
-// ── words used by the rules ──────────────────────────────────────────────────
+// ── is a number attached to a contact word? ──────────────────────────────────
 
-const VERBS = "call(?:s|ed|ing)?|dial(?:s|ed|led|ing|ling)?|ring(?:s|ing)?|rang|phon(?:e|es|ed|ing)|" +
-  "reach(?:es|ed|ing)?|contact(?:s|ed|ing)?|text(?:s|ed|ing)?|sms|tr(?:y|ies|ied|ying)|us(?:e|es|ed|ing)";
-const AFTER_VERB = "[\\s\"'\u201C\u201D\u2018\u2019(\\[{*_#:,\\-\u2013`]*";
-const VERB_BEFORE = new RegExp(`\\b(?:${VERBS})(?:\\s+(?:on|at|to))?${AFTER_VERB}$`, "i");
-const CUE = new RegExp(
-  `\\b(?:${VERBS}|get(?:ting)?\\s+help|police|ambulance|fire|frsc|nema|lasema|lastma|nscdc|safety\\s+corps|` +
-    "civil\\s+defen[cs]e|rescue|hospital|emergency|line|number|hotline|helpline|works)\\b|(?<!\\d)112(?!\\d)",
-  "i",
-);
-const PLACE_BEFORE = /\b(?:room|rm|gate|flat|house|block|apartment|apt|suite|unit|plot|shop|bus|route|bed|seat|table|floor|ward|case|section|article|chapter|page|ticket|ref|reference|order|invoice|id|item)\s*(?:number|no\.?|#)?\s*[:#.\-]?\s*$/i;
-const PLACE_AFTER = new Set([
-  "bus", "route", "room", "gate", "flat", "house", "block", "plot", "street", "avenue", "road",
-  "close", "crescent", "lane", "estate",
-]);
-const STREET_AFTER = /^,?\s+(?:[A-Z][a-z]+\s+){0,2}(?:Avenue|Ave|Street|St|Road|Rd|Close|Crescent|Drive|Way|Lane|Estate|Market|Junction)\b/;
-const MONEY_AFTER = new Set([
-  "naira", "kobo", "dollar", "dollars", "usd", "ngn", "pound", "pounds", "euro", "euros", "cedis",
-]);
-const COUNT_AFTER = new Set([
-  "residents", "contacts", "friends", "volunteers", "members", "neighbours", "neighbors", "users",
-  "students", "colleagues", "relatives", "families", "customers", "suspects", "victims", "patients",
-  "cases", "incidents", "arrests", "vehicles", "cars", "houses", "kids", "children", "men", "women",
-  "boys", "girls", "passengers", "workers", "responders", "officers", "soldiers", "survivors",
-]);
-const TIME_UNITS = new Set([
-  "second", "seconds", "sec", "secs", "minute", "minutes", "min", "mins", "hour", "hours", "hr", "hrs",
-  "day", "days", "week", "weeks", "month", "months", "year", "years",
-]);
-const UNITS = new Set([
-  "km", "kms", "kilometre", "kilometres", "kilometer", "kilometers", "metre", "metres", "meter",
-  "meters", "m", "mile", "miles", "kg", "gb", "mb", "ml", "litre", "litres", "liter", "liters", "percent",
-  "times", "item", "items", "point", "points", "steps", "am", "pm", "degrees", "chars", "characters",
-  "words", "messages", "texts", "units", "per", "grams", "mg",
-]);
-const PREP_BEFORE = /\b(?:in|for|after|within|every|about|around|than|over|during|last|past|next|per|a)\s*$/i;
-const PEOPLE_WITH_VERB = /^\s*(?:people|persons)\s+(?:will|can|would|could|should|may|might|are|is|who|here|nearby)\b/i;
-const COUNTED_WORDS = new Set([...TIME_UNITS, ...UNITS, ...COUNT_AFTER, ...MONEY_AFTER, "people", "persons", "person"]);
+const CONTACT = "(?:call(?:s|ed|ing)?|dial(?:s|l?ed|l?ing)?|ring(?:s|ing)?|rang|phon(?:e|es|ed|ing)|" +
+  "text(?:s|ed|ing)?|sms|contact(?:ed|ing)?)";
+const AGENCY = "(?:police|ambulance|fire|frsc|nema|sema|lasema|lastma|lasambus|nscdc|naptip|ncdc|ndlea|rrs|" +
+  "(?:road\\s+)?safety\\s+corps|road\\s+safety|civil\\s+defen[cs]e|rescue|hospital|station|emergency)";
+const HELPLINE = "(?:(?:numbers?|lines?)(?!\\s+of\\b)|helplines?|hotlines?|short\\s?codes?|toll[- ]free)";
+const PUNCT = "[\\s\"'\u201C\u201D\u2018\u2019(\\[{*_#:,\\-`]*$";
+const words = (max: number) => `(?:\\s+[a-z'\u2019.&-]+,?){1,${max}}?`;
 
-// ── step 2: digit runs, split into parts ─────────────────────────────────────
+const CUE = new RegExp(`\\b(?:${CONTACT}|${AGENCY}|${HELPLINE})\\b`, "i");
+
+/** Tested against the words before a number, in the same sentence. */
+const ATTACHED = [
+  `\\b${CONTACT}(?:\\s+(?:on|at|to))?${PUNCT}`, // call 627
+  `\\b(?:${CONTACT}|reach(?:ed|ing)?)${words(6)}\\s+(?:on|via|using)${PUNCT}`, // reach X on 627
+  `\\b(?:${CONTACT}${words(3)}|reach${words(6)})\\s+at${PUNCT}`, // call X at 6232
+  `\\b(?:text|sms)${words(4)}\\s+to${PUNCT}`, // text HELP to 627
+  `\\b${CONTACT}${words(6)}\\s*\\($`, // call NCDC (6232)
+  `\\b${HELPLINE}(?:\\s+for${words(4)})?\\s+(?:is|are|was)${PUNCT}`, // the number is 627
+  `\\b(?:helpline|hotline)${PUNCT}`, // NAPTIP helpline 627
+  `\\b(?:${AGENCY}|${HELPLINE})(?:\\s+[a-z]+){0,2}\\s*[:(]${PUNCT}`, // Police: 627
+].map((r) => new RegExp(r, "i"));
+const DIRECT = new RegExp(ATTACHED[0].source, "i");
+const KNOWN_DIRECT = new RegExp(`\\b(?:reach|try(?:ing)?|help\\s+(?:on|at))${PUNCT}`, "i");
+/** "199 or " in "call 199 or 767": what holds for the first number holds for the next. */
+const LISTED = /(?:\uE000+|(?<![\d.,])\d{3,5}|\d[\d -]{5,14}\d)[)"'*_]*\s*(?:[,/&|]|\b(?:or|and)\b)\s*(?:(?:or|and)\s+)?$/i;
+
+/** End of a sentence: . ! ? before a space or closing mark, a semicolon, or a line break. */
+const SENTENCE_END = /[.!?]+(?=[\s"'\u201D\u2019)\]*_]|$)|[;\n]/g;
+const ABBREVIATION = /\b(?:no|tel|e\.g|i\.e|dr|mrs?|st)$/i;
+
+/** The words before position `s`, back to the start of its sentence (or 100 characters). */
+function before(t: string, s: number): string {
+  const pre = t.slice(Math.max(0, s - 100), s);
+  let start = 0;
+  for (const m of pre.matchAll(SENTENCE_END)) {
+    const end = m.index! + m[0].length;
+    if ((end < pre.length || /[;\n]/.test(m[0])) && !ABBREVIATION.test(pre.slice(0, m.index))) start = end;
+  }
+  return pre.slice(start);
+}
+
+/** The words before a number, without the numbers listed just before it. */
+function stemOf(pre: string): string {
+  for (;;) {
+    const cut = Math.max(0, pre.length - 30);
+    const m = LISTED.exec(pre.slice(cut));
+    if (!m) return pre;
+    pre = pre.slice(0, cut + m.index);
+  }
+}
+
+function isAttached(stem: string): boolean {
+  // The cheap test first: nothing can be attached without one of these words.
+  return (CUE.test(stem) || /\breach/i.test(stem)) && ATTACHED.some((r) => r.test(stem));
+}
+
+// ── numbers that are never a code ────────────────────────────────────────────
+
+const MONEY_BEFORE = /(?:[₦$£€]|\bN|\bNGN|\bUSD)\s?$/;
+const ID_BEFORE = /\b(?:room|rm|gate|flat|house|block|apartment|apt|suite|unit|plot|shop|bus|route|bed|seat|table|floor|ward|(?<!\b(?:any|that|this)\s)case|section|article|chapter|page|post|ticket|ref|reference|order|invoice|account|acct|badge|check-?in|id|item|km|exit|plate|report\s+number)\s*(?:number|no\.?)?(?:\s+(?:is|was))?[\s:#.\-]*$/i;
+const PLATE_BEFORE = /\bplate\b.{0,40}$|\b[A-Z]{3}[- ]$/i;
+const PLATE_AFTER = /^[- ]?(?!OR|ON|IN|TO|IF|AT|IS)[A-Z]{2}\b/;
+const STREET_AFTER = /^,?\s+(?:[A-Z][a-z]+\s+){1,3}(?:Avenue|Ave|Street|St|Road|Rd|Close|Crescent|Drive|Way|Lane|Estate|Market|Junction)\b(?!\s+Safety)/;
+const COUNT_BEFORE = /\b(?:(?:about|around|almost|nearly|roughly|over|under|above|below|than|least|most|between|another|arrested|rescued|killed|injured|treated|freed|saved|recovered|reach(?:es|ed)|ha[sd]|have)|(?:rate|pulse|pressure|speed|temperature|sugar|death\s+toll|crowd|group|total|fees?|fine|cost|price|bill)(?:\s+(?:is|was|of|at|to))?)\s+$/i;
+const CLOCK = /^(?:[01]\d|2[0-3])[0-5]\d$/;
+const COUNT_AFTER = /^\s+(?:of\s+(?:them|the|those)|were|have|(?:were\s+)?(?:arrested|dead|died|injured|wounded|killed|missing|rescued)|an?\s+(?:second|minute|hour|day)|per)\b/i;
+const UNIT = /^(?:km|kilomet(?:re|er)|met(?:re|er)|m|mile|kg|gb|mb|ml|mg|lit(?:re|er)|percent|per|am|pm|volt|naira|kobo|usd|ngn|bus|route|street|avenue|estate|level|people|persons?|men|women|children)$/i;
+const TIME = /^(?:second|sec|minute|min|hour|hr|day|week|month|year)s?$/i;
+/** Words that end in s without being a plural noun, or that describe a phone line. */
+const NOT_PLURAL = /(?:ss|us|is|'s|\u2019s)$|^(?:has|was|does|goes|gets|lets|yes|sms|always|sometimes|perhaps|besides|afterwards|lagos|weekdays|weekends|nights|calls|lines|operators|works|helps|reaches|connects|covers|handles|answers|responds|serves|takes|gives|runs|rings|operates|remains|exists|links|means|comes|costs|needs|seems|looks|stays|stops|fails)$/i;
+const FUNCTION_WORD = /^(?:and|or|for|to|in|on|at|if|is|it|its|the|an?|are|as|by|but|so|now|not|then|when|while|with|from|will|can|may|before|after|until|because|your|their|his|her|this|these|those|does|do|also)$/i;
+
+/** Is the number followed by what it counts? `gap` allows words between: "119 armed men". */
+function isCounted(post: string, gap: number): boolean {
+  const m = /^\s*([A-Za-z'\u2019]+)(?:\s+([A-Za-z'\u2019]+))?(?:\s+([A-Za-z'\u2019]+))?/.exec(post);
+  if (!m) return false;
+  for (const w of m.slice(1, 2 + gap)) {
+    if (!w || FUNCTION_WORD.test(w)) return false;
+    if (UNIT.test(w) || TIME.test(w) || (/..s$/i.test(w) && !NOT_PLURAL.test(w))) return true;
+    if (NOT_PLURAL.test(w)) return false;
+  }
+  return false;
+}
+
+function notACode(pre: string, stem: string, post: string, code: string): boolean {
+  if (MONEY_BEFORE.test(pre) || /\d[.,]$/.test(pre) || /^(?:[.,]\d|\s?[%°])/.test(post)) return true;
+  // Part of a longer figure, unless its neighbour is a code too ("112/199").
+  const isCode = (n?: string) => n === undefined || n === "112" || SHORT_CODES.has(n);
+  if (!isCode(/(\d+)[-/:]$/.exec(pre)?.[1]) || !isCode(/^[-/:](\d+)/.exec(post)?.[1])) return true;
+  if (/^(?:-|\s+to\s+)\d{2,3}(?!\d)/.test(post) || /\d(?:-|\s+to\s+)$/.test(pre)) return true;
+  if (/\bat\s+$/i.test(pre) && CLOCK.test(code)) return true;
+  if (ID_BEFORE.test(pre) || STREET_AFTER.test(post)) return true;
+  if (PLATE_BEFORE.test(pre) && PLATE_AFTER.test(post)) return true;
+  if (COUNT_BEFORE.test(pre) || COUNT_AFTER.test(post)) return true;
+  if (!DIRECT.test(stem)) {
+    // "199 day and night" describes a phone line, not a length of time.
+    return !/^\s+day\s+(?:and|or)\s+night/i.test(post) && isCounted(post, 2);
+  }
+  // Right after "call", a known code wins over a time or a new clause ("call 911 people will help").
+  if (SHORT_CODES.has(code) && (/^\s*people\s+(?:will|can|are)\b/i.test(post) ||
+    TIME.test(/^\s*([A-Za-z]+)/.exec(post)?.[1] ?? ""))) return false;
+  return isCounted(post, 0);
+}
+
+// ── long phone numbers: digit runs, split into parts ─────────────────────────
 
 interface Part { s: number; e: number; key: string | null }
 interface Tok { s: number; e: number; len: number }
 
 const RUN = /\(?\+?\(?\d(?:[ \-./()]{0,3}\d)*/g;
 const LETTERED = /(?<![A-Za-z0-9])0[78]00[ -]?(?=[0-9-]*[A-Za-z])(?:-?[A-Za-z0-9]){6,12}(?![A-Za-z0-9])/g;
-const CURRENCY_BEFORE = /(?:[₦$£€]|\bN|\bNGN|\bUSD)\s?$/;
 
 function isDate(a: string, b: string, c: string): boolean {
   const na = +a, nb = +b, nc = +c;
@@ -131,9 +187,9 @@ function pick(cum: number[], i: number, allowed: (c: number) => boolean, longest
 }
 
 /** A complete phone number starting at token i: [end token (exclusive), key | null], or null. */
-function phoneAt(t: string, toks: Tok[], i: number, hasVerb: boolean): [number, string | null] | null {
+function phoneAt(t: string, toks: Tok[], i: number, attached: () => boolean): [number, string | null] | null {
   const first = toks[i];
-  if (CURRENCY_BEFORE.test(t.slice(Math.max(0, first.s - 4), first.s))) return null;
+  if (MONEY_BEFORE.test(t.slice(Math.max(0, first.s - 4), first.s))) return null;
   let b = first.s - 1;
   if (t[b] === "(") b--;
   const plus = t[b] === "+";
@@ -173,22 +229,21 @@ function phoneAt(t: string, toks: Tok[], i: number, hasVerb: boolean): [number, 
   }
   // A single long token that starts like a phone number is ambiguous: replace, never match.
   if (first.len >= 12 && first.len <= 16 && /^(?:0|234)/.test(digits)) return [i + 1, null];
-  // Seven digits right after a contact verb are a local number.
-  if (hasVerb && /^[2-9]/.test(digits)) {
+  // Seven digits where a code would be are a local number.
+  if (/^[2-9]/.test(digits) && (first.len === 3 || first.len === 7)) {
     const j = pick(cum, i, (n) => n === 7, false);
-    if (j >= 0) return [j, null];
+    if (j >= 0 && !isCounted(t.slice(toks[j - 1].e, toks[j - 1].e + 40), 0) && attached()) return [j, digits.slice(0, 7)];
   }
   return null;
 }
 
 function findPhones(t: string): Part[] {
   const found: Part[] = [];
-  let masked = t;
   for (const m of t.matchAll(LETTERED)) {
     const s = m.index!;
     found.push({ s, e: s + m[0].length, key: m[0].toUpperCase().replace(/[^A-Z0-9]/g, "") });
-    masked = masked.slice(0, s) + " ".repeat(m[0].length) + masked.slice(s + m[0].length);
   }
+  const masked = maskOut(t, found);
   for (const m of masked.matchAll(RUN)) {
     const rs = m.index!;
     const toks: Tok[] = [];
@@ -210,7 +265,7 @@ function findPhones(t: string): Part[] {
         continue;
       }
       const decimal = i > 0 && sep(i - 1) === "." && kind[i - 1] !== "S";
-      const ph = decimal ? null : phoneAt(masked, toks, i, VERB_BEFORE.test(masked.slice(Math.max(0, toks[i].s - 40), toks[i].s)));
+      const ph = decimal ? null : phoneAt(masked, toks, i, () => isAttached(stemOf(before(masked, toks[i].s))));
       if (ph) {
         for (let k = i; k < ph[0]; k++) kind[k] = "P";
         groups.push({ i, j: ph[0], key: ph[1] });
@@ -230,8 +285,7 @@ function findPhones(t: string): Part[] {
       } else if (len === 3 && (SHORT_CODES.has(tok(i)) || tok(i) === "112")) {
         kind[i] = "S";
       } else if (len <= 4) {
-        const w = /^\s*([A-Za-z]+)/.exec(post)?.[1].toLowerCase();
-        if (w && COUNTED_WORDS.has(w)) kind[i] = "S";
+        if (isCounted(post, 0)) kind[i] = "S";
       }
       i++;
     }
@@ -251,113 +305,103 @@ function findPhones(t: string): Part[] {
   return found.sort((x, y) => x.s - y.s);
 }
 
+/** Hides spans behind a private-use character, so later steps see "a number was here". */
 function maskOut(t: string, spans: { s: number; e: number }[]): string {
-  if (spans.length === 0) return t;
   const parts: string[] = [];
   let last = 0;
   for (const { s, e } of spans) {
     if (s < last) continue;
-    parts.push(t.slice(last, s), "\u00A7".repeat(e - s));
+    parts.push(t.slice(last, s), "\uE000".repeat(e - s));
     last = e;
   }
   parts.push(t.slice(last));
   return parts.join("");
 }
 
-// ── step 3: short codes ──────────────────────────────────────────────────────
+// ── short codes ──────────────────────────────────────────────────────────────
 
-interface Short { s: number; e: number; code: string; known: boolean; direct: boolean }
+interface Code { s: number; e: number; code: string }
 
-const WORD_DIGITS: Record<string, string> = {
-  nine: "9", one: "1", two: "2", seven: "7", six: "6", three: "3", zero: "0",
-};
-function splitVariants(): string {
-  const alts: string[] = [];
-  for (const code of SHORT_CODES) {
-    const d = code.split("");
-    alts.push(d.join(""), d.join("-"), d.join(" "));
-  }
-  return alts.join("|");
-}
-const WORD_CODES = ["911", "999", "199", "767", "122"].map((c) =>
-  c.split("").map((d) => Object.keys(WORD_DIGITS).find((w) => WORD_DIGITS[w] === d)!).join("[ -]+")
-);
-const CODE_TOKEN = new RegExp(
-  `(?<!\\d)(?:${splitVariants()})(?!\\d)|\\b(?:${WORD_CODES.join("|")})\\b`,
+const DIGIT_WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
+const SPOKEN = new Map([["nine eleven", "911"], ["triple nine", "999"]]);
+for (const c of SHORT_CODES) SPOKEN.set([...c].map((d) => DIGIT_WORDS[+d]).join(" "), c);
+const SPLIT = [...SHORT_CODES].map((c) => `${[...c].join("-")}|${[...c].join(" ")}`).join("|");
+const CODE = new RegExp(
+  `(?<![\\w\uE000])\\d{3,5}(?!\\w)|(?<!\\d[- ]?|[a-z])(?:${SPLIT})(?![- ]?\\d)|` +
+    `\\b(?:${[...SPOKEN.keys()].join("|").replaceAll(" ", "[ -]")})\\b`,
   "gi",
 );
 const USSD = /\*\d+(?:\*\d+)+#?|\*\d+#/g;
-const DIRECT_3 = new RegExp(`\\b(?:call|dial|ring|phone)\\b(?:\\s+(?:on|at))?${AFTER_VERB}(\\d{3})(?!\\d)`, "gi");
-const DIRECT_TEXT = new RegExp(`\\b(?:text|sms)\\b(?:\\s+(?:to|on|at))?${AFTER_VERB}(\\d{3,5})(?!\\d)`, "gi");
-const DIRECT_ON = new RegExp(
-  `\\b(?:call|dial|ring|phone|reach|contact|text|sms)\\b(?:\\s+[A-Za-z'.&-]+){1,4}?\\s+(?:on|via|using)\\s*${AFTER_VERB}(\\d{3,5})(?!\\d)`,
-  "gi",
-);
+const CONTACT_CUE = new RegExp(`\\b${CONTACT}\\b`, "i");
+/** What may stand before a code that leads its sentence: a bullet, "or", or a short clause and a comma. */
+const LEADING = /^[\s\-*\u2022\d.)"'(]*(?:(?:or|and|also|then)\s+)*$|^[^,:]{0,40}[,:]\s*(?:(?:or|also)\s+)?$/i;
 
-function codeOf(token: string): string {
-  const w = token.toLowerCase();
-  if (/[a-z]/.test(w)) return w.split(/[ -]+/).map((x) => WORD_DIGITS[x]).join("");
-  return token.replace(/\D/g, "");
+function codesIn(t: string): Code[] {
+  return [...t.matchAll(CODE)].map((m) => ({
+    s: m.index!, e: m.index! + m[0].length,
+    code: SPOKEN.get(m[0].toLowerCase().replace(/-/g, " ")) ?? m[0].replace(/\D/g, ""),
+  })).filter((c) => c.code !== "112");
 }
 
-function candidates(t: string): Short[] {
-  const out = new Map<number, Short>();
-  for (const m of t.matchAll(CODE_TOKEN)) {
-    const code = codeOf(m[0]);
-    if (SHORT_CODES.has(code)) out.set(m.index!, { s: m.index!, e: m.index! + m[0].length, code, known: true, direct: false });
+function sentences(t: string): { s: number; e: number }[] {
+  const out: { s: number; e: number }[] = [];
+  let s = 0;
+  for (const m of t.matchAll(SENTENCE_END)) {
+    if (ABBREVIATION.test(t.slice(Math.max(s, m.index! - 5), m.index))) continue;
+    const e = m.index! + m[0].length;
+    out.push({ s, e });
+    s = e;
   }
-  for (const re of [DIRECT_3, DIRECT_TEXT, DIRECT_ON]) {
-    for (const m of t.matchAll(re)) {
-      const code = m[1];
-      if (code === "112") continue;
-      const s = m.index! + m[0].length - code.length;
-      out.set(s, { s, e: s + code.length, code, known: SHORT_CODES.has(code), direct: true });
+  out.push({ s, e: t.length });
+  return out;
+}
+
+/** The codes in a reply that look like something to call. */
+function untrustedCodes(t: string, typed: Typed): { s: number; e: number }[] {
+  const out: { s: number; e: number }[] = [];
+  const ussd = [...t.matchAll(USSD)];
+  const all = codesIn(maskOut(t, ussd.map((u) => ({ s: u.index!, e: u.index! + u[0].length }))));
+  let next = 0, nextUssd = 0;
+  let carried = false; // the previous sentence had a contact word or 112
+  for (const { s, e } of sentences(t)) {
+    const body = t.slice(s, e);
+    const cue = CUE.test(body);
+    for (; nextUssd < ussd.length && ussd[nextUssd].index! < e; nextUssd++) {
+      const u = ussd[nextUssd], end = u.index! + u[0].length;
+      const parts = u[0].split(/\D+/);
+      if (parts.includes("112") || typed.text.includes(u[0])) continue;
+      if ((cue && parts.some((p) => SHORT_CODES.has(p))) || isAttached(stemOf(before(t, u.index!)))) out.push({ s: u.index!, e: end });
+    }
+    let led = false;
+    for (; next < all.length && all[next].s < e; next++) {
+      const c = all[next];
+      if (typed.shorts.has(c.code)) continue;
+      const pre = before(t, c.s), stem = stemOf(pre), post = t.slice(c.e, c.e + 60);
+      const known = SHORT_CODES.has(c.code);
+      const leads: boolean = known && carried && c.s - s <= 60 && LEADING.test(stem);
+      if (!(known && cue) && !leads && !(known && KNOWN_DIRECT.test(stem)) && !isAttached(stem)) continue;
+      if (notACode(pre, stem, post, c.code)) continue;
+      out.push(c);
+      led ||= leads;
+    }
+    // Blank lines and list markers sit between sentences without ending the thought.
+    if (/[a-z\uE000]|\d{3}/i.test(body)) {
+      carried = led || CONTACT_CUE.test(body) || /(?<!\d)112(?!\d)/.test(body) || (cue && /:\s*$/.test(body));
     }
   }
-  return [...out.values()].sort((a, b) => a.s - b.s);
-}
-
-const NEG_BEFORE = new RegExp(
-  `\\b(?:do not|don't|dont|never|not|avoid|cannot|can't)\\s+(?:\\w+\\s+)?(?:${VERBS}|rely\\s+on|trust)\\s+(?:the\\s+)?[\\s"'(*#]*$|` +
-    "\\b(?:instead of|rather than|other than|not|except)\\s*[\\s\"'(*#]*$",
-  "i",
-);
-const NEG_AFTER = /^(?:[\s,/&]+(?:(?:and|or)[\s,/&]+)?\d{3,5}(?!\d))*\s*(?:\w+\s+)?(?:does not|doesn't|do not|don't|won't|will not|is not|isn't|are not|aren't|may not|might not|cannot|can't|never)\b/i;
-
-function isPhoneUse(t: string, c: Short, cue: boolean, typed: Typed): boolean {
-  if (typed.shorts.has(c.code)) return false;
-  const pre = t.slice(Math.max(0, c.s - 60), c.s);
-  const post = t.slice(c.e, c.e + 60);
-  if (/[₦$£€]\s?$/.test(pre) || /\bN\s?$/.test(pre) || /\bNGN\s?$/i.test(pre)) return false;
-  if (/\d[.,]$/.test(pre) || /^[.,]\d/.test(post) || /^%/.test(post)) return false;
-  const before = /(\d+)[-/:]$/.exec(pre);
-  if (before && !SHORT_CODES.has(before[1]) && before[1] !== "112") return false;
-  const after = /^[-/:](\d+)/.exec(post);
-  if (after && !SHORT_CODES.has(after[1]) && after[1] !== "112") return false;
-  if (PLACE_BEFORE.test(pre) || STREET_AFTER.test(post)) return false;
-  if (NEG_BEFORE.test(pre.replace(/^[\s\S]*[.!?;\n]/, "")) || NEG_AFTER.test(post)) return false;
-  const w = /^\s*([A-Za-z]+)/.exec(post)?.[1].toLowerCase() ?? "";
-  if (PLACE_AFTER.has(w) || MONEY_AFTER.has(w) || COUNT_AFTER.has(w)) return false;
-  if ((w === "people" || w === "persons") && !PEOPLE_WITH_VERB.test(post)) return false;
-  const duration = TIME_UNITS.has(w) && PREP_BEFORE.test(pre);
-  if (duration) return false;
-  if (c.direct) return c.known || !UNITS.has(w);
-  if (!c.known || !cue) return false;
-  return !UNITS.has(w);
+  return out;
 }
 
 // ── public API ───────────────────────────────────────────────────────────────
 
 /** The numbers and short codes a user wrote. Callers join the user's messages with "\n". */
 export function typedNumbers(userText: string): Typed {
-  const n = normalise(userText);
-  const phones = findPhones(n.text);
-  const masked = maskOut(n.text, phones);
-  const shorts = new Set(candidates(masked).map((c) => c.code));
-  for (const m of masked.matchAll(/(?<![\d,.])\d{3,5}(?!\d|[.,]\d)/g)) shorts.add(m[0]);
-  const keys = new Set<string>();
-  for (const p of phones) if (p.key !== null) keys.add(p.key);
-  return { keys, shorts, text: n.text.toLowerCase() };
+  const t = normalise(userText).text;
+  const phones = findPhones(t);
+  const masked = maskOut(t, phones);
+  const keys = new Set(phones.flatMap((p) => p.key === null ? [] : [p.key]));
+  for (const m of masked.matchAll(/(?<![\w-])[2-9]\d{2}[ -]?\d{4}(?![\w-])/g)) keys.add(m[0].replace(/\D/g, ""));
+  return { keys, shorts: new Set(codesIn(masked).map((c) => c.code)), text: t.toLowerCase() };
 }
 
 /** Key of the single, unambiguous number in `text`, or null. */
@@ -375,80 +419,37 @@ export function typedReference(ref: string, typed: Typed): boolean {
 }
 
 /**
- * Replaces ("replace": with 112) or deletes ("remove") every phone number and every
- * short code the user did not type. Anything else stays byte for byte.
+ * Marks ("mark": NUMBER_REMOVED) or deletes ("remove") every phone number and every
+ * short code the user did not type. When marking, all other characters stay as written.
  */
 export function scrubNumbers(text: string, typed: Typed, mode: ScrubMode): string {
   const n = normalise(text);
-  const t = n.text;
-  const phones = findPhones(t);
-  const spans: { s: number; e: number }[] = [];
-  for (const p of phones) if (p.key === null || !typed.keys.has(p.key)) spans.push(p);
-
-  let masked = maskOut(t, phones);
-  const cue = CUE.test(t);
-  const ussd: { s: number; e: number }[] = [];
-  for (const m of masked.matchAll(USSD)) {
-    const s = m.index!, e = s + m[0].length;
-    const codes = m[0].split(/\D+/).filter((c) => SHORT_CODES.has(c));
-    if (codes.length > 0 && !codes.some((c) => typed.shorts.has(c)) && cue) ussd.push({ s, e });
+  const phones = findPhones(n.text);
+  const spans = [
+    ...phones.filter((p) => p.key === null || !typed.keys.has(p.key)),
+    ...untrustedCodes(maskOut(n.text, phones), typed),
+  ].sort((a, b) => a.s - b.s);
+  if (spans.length === 0) return text;
+  const parts: string[] = [];
+  let last = 0;
+  for (const { s, e } of spans) {
+    if (n.from[s] < last) continue;
+    parts.push(text.slice(last, n.from[s]), mode === "mark" ? NUMBER_REMOVED : "");
+    last = n.to[e - 1];
   }
-  spans.push(...ussd);
-  masked = maskOut(masked, ussd);
-  for (const c of candidates(masked)) if (isPhoneUse(masked, c, cue, typed)) spans.push(c);
-
-  let out = text;
-  if (spans.length > 0) {
-    spans.sort((a, b) => a.s - b.s);
-    const parts: string[] = [];
-    let last = 0;
-    for (const { s, e } of spans) {
-      const os = n.from[s], oe = n.to[e - 1];
-      if (os < last) continue;
-      parts.push(text.slice(last, os), mode === "replace" ? "112" : "");
-      last = oe;
-    }
-    parts.push(text.slice(last));
-    out = parts.join("");
-  }
-  return mode === "replace" ? collapse112(dropAgainst112(out)) : spans.length > 0 ? tidy(out) : out;
-}
-
-const AGAINST_112 = [
-  new RegExp(
-    `\\b(?:do not|don't|dont|never|not|avoid|cannot|can't)\\s+(?:\\w+\\s+)?(?:${VERBS}|rely\\s+on|trust)\\s+(?:\\w+\\s+){0,3}?112\\b`,
-    "i",
-  ),
-  /(?<!\d)112\b[^.!?;\n,]{0,25}?\b(?:does not|doesn't|do not|won't|will not|is not|isn't|are not|aren't|may not|might not|cannot|can't|fails?|failed|is down|unavailable|not working|not available)\b/i,
-];
-
-/** Never tell anyone not to use 112, or that it does not work: such sentences are removed. */
-function dropAgainst112(s: string): string {
-  if (!s.includes("112")) return s;
-  let changed = false;
-  const parts = s.match(/[^.!?;\n]+[.!?;]*|\n+|[.!?;]+/g) ?? [];
-  const kept = parts.filter((p) => {
-    const bad = p.includes("112") && AGAINST_112.some((r) => r.test(p));
-    if (bad) changed = true;
-    return !bad;
-  });
-  if (!changed) return s;
-  return kept.join("").replace(/[ \t]{2,}/g, " ").trim();
-}
-
-/** "112 or 112" (after replacing two codes) reads as one 112. */
-function collapse112(s: string): string {
-  return s.replace(/\b112(?:(?:\s*[,/&]\s*(?:(?:or|and)\s+)?|[ \t]+(?:(?:or|and)[ \t]+)?)112\b)+/gi, "112");
+  parts.push(text.slice(last));
+  return mode === "mark" ? parts.join("") : tidy(parts.join(""));
 }
 
 /** Spacing left behind after numbers were deleted from a short field. */
 function tidy(s: string): string {
   let r = s.replace(/\(\s*\)|\[\s*\]/g, "").replace(/[ \t]{2,}/g, " ").replace(/\s+([,;:])/g, "$1");
-  let prev: string;
-  do {
-    prev = r;
-    r = r.replace(/[\s,;:/\-\u2013(]+$/, "").replace(/^[\s,;:/\-\u2013)]+/, "")
-      .replace(/\s+(?:or|and|on|at|to)$/i, "");
-  } while (r !== prev);
+  r = r.replace(/^[\s,;:/\-\u2013)]+/, "");
+  for (;;) {
+    const tail = r.slice(-40);
+    const kept = tail.replace(/[\s,;:/\-\u2013(]+$/, "").replace(/\s+(?:or|and|on|at|to)$/i, "");
+    if (kept === tail) break;
+    r = r.slice(0, r.length - tail.length + kept.length);
+  }
   return r;
 }

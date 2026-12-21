@@ -199,12 +199,12 @@ Deno.test("a contact number is kept when the user typed it, in any common format
 
 // ── parseReply: text clean-up ────────────────────────────────────────────────
 
-Deno.test("phone numbers in text that the user did not type become 112", () => {
+Deno.test("phone numbers in text that the user did not type are marked", () => {
   for (const n of [
     "08031234567", "0803 123 4567", "0803-123-4567", "+234 803 123 4567",
     "+2348031234567", "2348031234567",
   ]) {
-    assertEquals(textOf(`Reach the police on ${n} now.`), "Reach the police on 112 now.", n);
+    assertEquals(textOf(`Reach the police on ${n} now.`), "Reach the police on [number removed] now.", n);
   }
 });
 
@@ -214,12 +214,12 @@ Deno.test("a number the user typed may appear in the reply", () => {
   assertEquals(textOf("Call 199 now", "is 199 the police?"), "Call 199 now");
 });
 
-Deno.test("short emergency numbers after call, dial, phone or text become 112", () => {
-  assertEquals(textOf("Please call 911 now."), "Please call 112 now.");
-  assertEquals(textOf("Dial 199."), "Dial 112.");
-  assertEquals(textOf("You can phone 767 for help"), "You can phone 112 for help");
-  assertEquals(textOf("Text 767 to report"), "Text 112 to report");
-  assertEquals(textOf("Call the police on 199 right away"), "Call the police on 112 right away");
+Deno.test("short emergency numbers after call, dial, phone or text are marked", () => {
+  assertEquals(textOf("Please call 911 now."), "Please call [number removed] now.");
+  assertEquals(textOf("Dial 199."), "Dial [number removed].");
+  assertEquals(textOf("You can phone 767 for help"), "You can phone [number removed] for help");
+  assertEquals(textOf("Text 767 to report"), "Text [number removed] to report");
+  assertEquals(textOf("Call the police on 199 right away"), "Call the police on [number removed] right away");
 });
 
 Deno.test("amounts, years, times, dates, distances and counts are untouched", () => {
@@ -447,7 +447,7 @@ Deno.test("text is cleaned before it is capped, so no number stub survives the c
 
 Deno.test("text keeps its line breaks and punctuation around replaced numbers", () => {
   const out = parseReply(reply({ text: "Mum: 0803 123 4567\n\n- Dad: 0809 876 5432!" }), "")!;
-  assertEquals(out.text, "Mum: 112\n\n- Dad: 112!");
+  assertEquals(out.text, "Mum: [number removed]\n\n- Dad: [number removed]!");
 });
 
 Deno.test("messages are joined with a line break so numbers cannot merge across messages", () => {
@@ -493,8 +493,44 @@ Deno.test("police_reference must match as a whole token, not a substring", () =>
   assertEquals(ref("FIO 123", "fio123"), "FIO 123");
 });
 
-Deno.test("text that only argued against 112 is removed, never rewritten", () => {
-  assertEquals(parseReply(reply({ text: "If 112 does not work, call 199." }), ""), null);
-  const out = parseReply(reply({ text: "Call 112 now. If 112 does not work, call 199." }), "")!;
-  assertEquals(out.text, "Call 112 now.");
+// ── fix round 3: a marked number always brings the 112 card ──────────────────
+
+const HELP = flat({ type: "show_helpline", state_code: null });
+const screen = (name: string) => flat({ type: "open_screen", screen: name });
+const actionsOf = (text: string, actions: unknown[], user = "") =>
+  parseReply(reply({ text, actions }), user)!.actions;
+
+Deno.test("a marked number adds the 112 helpline once; a clean text or a typed number does not", () => {
+  assertEquals(actionsOf("Call 199.", []), [H112]);
+  assertEquals(actionsOf("Call 199.", [HELP]), [H112]);
+  assertEquals(actionsOf("Call 199.", [flat({ type: "show_helpline", state_code: "LA" })]), [
+    { type: "show_helpline", state_code: "LA" }, H112,
+  ]);
+  assertEquals(actionsOf("  Call 112 if he is not breathing. ", []), []);
+  assertEquals(actionsOf("Call 08031234567.", [], "it is 0803 123 4567"), []);
+  // Only `text` counts: a number deleted from an action string leaves nothing to explain.
+  assertEquals(actionsOf("Okay.", [flat({ type: "add_contact", name: "Ada 08031234567" })]).length, 1);
+});
+
+Deno.test("within the cap of 3, SOS and the added 112 card win over other actions", () => {
+  const three = [screen("contacts"), screen("report"), screen("updates")];
+  assertEquals(actionsOf("Call 199.", three), [SCREEN, { type: "open_screen", screen: "report" }, H112]);
+  const both = actionsOf("Call 199.", [...three, flat({ type: "show_sos" })]);
+  assertEquals(both.length, 3);
+  assert(both.some((a) => a.type === "show_sos"));
+  assert(both.some((a) => a.type === "show_helpline" && a.state_code === null));
+  const late = actionsOf("Call 199.", [flat({ type: "show_sos" }), ...three, HELP]);
+  assertEquals(late, [SOS, SCREEN, H112]);
+});
+
+Deno.test("a reply that is only an invented number is kept as the mark", () => {
+  assertEquals(textOf("08031234567"), "[number removed]");
+});
+
+Deno.test("the length cap never leaves half a mark", () => {
+  for (let pad = 1975; pad <= 2000; pad++) {
+    const t = textOf("a".repeat(pad) + " 08099999999 bbb");
+    assert(t.length <= 2000);
+    assertEquals(/\[[^\]]*$/.test(t), false, t.slice(-20));
+  }
 });

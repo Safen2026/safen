@@ -1,10 +1,45 @@
 import { assertEquals } from "jsr:@std/assert@1";
 import { scrubNumbers, typedNumbers } from "./phoneNumbers.ts";
+import { REALISTIC_REPLIES } from "./realistic_replies_fixture.ts";
 
-const replace = (text: string, user = "") => scrubNumbers(text, typedNumbers(user), "replace");
+const mark = (text: string, user = "") => scrubNumbers(text, typedNumbers(user), "mark");
 const remove = (text: string, user = "") => scrubNumbers(text, typedNumbers(user), "remove");
 
-// ── long numbers: every one becomes 112 and leaves no digits behind ─────────
+/** Cases are written as the reply itself, with <<...>> around each number that must be marked. */
+const plain = (c: string) => c.replace(/<<(.*?)>>/g, "$1");
+const marked = (c: string) => c.replace(/<<(.*?)>>/g, "[number removed]");
+function check(cases: string[], user = "") {
+  const wrong = cases.filter((c) => mark(plain(c), user) !== marked(c))
+    .map((c) => ({ want: marked(c), got: mark(plain(c), user) }));
+  assertEquals(wrong, []);
+}
+
+// ── realistic replies ────────────────────────────────────────────────────────
+
+/** The fixture replies that do contain an invented number. All the others must not change. */
+const REALISTIC_MARKED = [
+  "You can add up to 5 emergency contacts. Go to Contacts, tap Add, and type the number, for example <<0803 000 0000>>.",
+  "The FRSC toll-free line is <<122>>. You can also call 112.",
+  "FRSC is on <<122>> and the police are on <<199>>. 112 reaches all of them.",
+  "In Lagos, dial <<767>> or 112. Both are free.",
+  "<<911>> is the American number. In Nigeria, dial 112.",
+  "In Nigeria the number is 112, not <<911>> or <<999>>.",
+  "Don't call <<911>>, it is an American number. Call 112.",
+  "No, <<911>> is not the emergency number in Nigeria. It is 112.",
+  "112 replaced <<199>>, so call 112.",
+  "The old number <<199>> no longer works. Call 112.",
+  "Your contact <<0803 123 4567>> is saved. Call 112 in an emergency.",
+  "Call the police station on <<0803 123 4567>> or 112.",
+];
+
+Deno.test("168 realistic replies: only the invented numbers change", () => {
+  assertEquals(REALISTIC_REPLIES.length, 168);
+  const expected = new Map(REALISTIC_MARKED.map((c) => [plain(c), c]));
+  for (const k of expected.keys()) assertEquals(REALISTIC_REPLIES.includes(k), true, k);
+  check(REALISTIC_REPLIES.map((r) => expected.get(r) ?? r));
+});
+
+// ── long numbers ─────────────────────────────────────────────────────────────
 
 const LONG = [
   // grouping
@@ -32,183 +67,218 @@ const LONG = [
   "0803 123 4567 890",
 ];
 
-Deno.test("every long phone format is replaced whole", () => {
-  for (const n of LONG) {
-    assertEquals(replace(`Reach them on ${n} now.`), "Reach them on 112 now.", n);
-    assertEquals(replace(`Reach them on ${n}.`), "Reach them on 112.", n);
-  }
+Deno.test("every long phone format is marked whole", () => {
+  check(LONG.flatMap((n) => [`Reach them on <<${n}>> now.`, `Reach them on <<${n}>>.`]));
 });
 
-Deno.test("long numbers next to punctuation", () => {
-  const rows: [string, string][] = [
-    ["Numbers:08031234567,08098765432", "Numbers:112"],
-    ["Tel.08031234567", "Tel.112"],
-    ["Email them.08031234567", "Email them.112"],
-    ["Call (08031234567) today", "Call (112) today"],
-    ["Mum: 0803 123 4567\nDad: 0809 876 5432", "Mum: 112\nDad: 112"],
-    ["Order 09012345678", "Order 112"],
-    ["234 800 123 4567 naira", "112 naira"],
-    ["It is 5. 08031234567 is the number", "It is 5. 112 is the number"],
-  ];
-  for (const [i, o] of rows) assertEquals(replace(i), o, i);
+Deno.test("long numbers beside punctuation, dates, list markers, ratios and counts", () => {
+  check([
+    "Numbers:<<08031234567>>,<<08098765432>>",
+    "Tel.<<08031234567>>",
+    "Email them.<<08031234567>>",
+    "Call (<<08031234567>>) today",
+    "Mum: <<0803 123 4567>>\nDad: <<0809 876 5432>>",
+    "Order <<09012345678>>",
+    "<<234 800 123 4567>> naira",
+    "case number <<0803 123 4567>>",
+    "It is 5. <<08031234567>> is the number",
+    "Call 112/<<08031234567>>",
+    "Call <<199>>/<<08031234567>>",
+    "Call 1.<<08031234567>>",
+    "Call 1)<<08031234567>>",
+    "Call <<08031234567>> - 24 hours",
+    "<<08031234567>> 5 km away",
+    "Call <<08031234567>> (24/7)",
+    "1. Call <<08031234567>> 2. Call <<08098765432>>",
+    "<<08098765432>> <<08031234567>>",
+    "mum <<08031234567>> / <<08098765432>>",
+    "21/12/2026 <<08031234567>>",
+    "21/12/2026 - <<08031234567>>",
+    "Call <<08031234567>> on 21/12/2026",
+    "<<08031234567>> 24/7",
+    "<<08031234567>> - 2 kids",
+    "acct <<1234 0803 123 4567>>",
+    "Call 112 24/7 or <<08031234567>>",
+    "Call <<0803 123 4567>> on 21/12/2026 at 10:30",
+    "Call <<1 800 555 0199>>",
+    "Phone number: <<01-234-5678>> (Lagos)",
+    "Call <<0803 123 4567>> ext 22",
+    "Pay 5000 naira to <<0803 123 4567>>",
+    "Call 112 now.\n\nThen <<08031234567>>",
+  ]);
+});
+
+Deno.test("7-digit local numbers are marked whole where a code would be", () => {
+  check([
+    "Call <<461 0000>>",
+    "Call <<4610000>>",
+    "Call the station on <<461 0000>>.",
+    "Contact the police station on <<461 0000>>.",
+    "Contact them on <<4610000>>.",
+    "Police: <<461 0000>>",
+    "The station line is <<4610000>>",
+    "The market made 4610000 naira.",
+    "Police: 2500000 naira was stolen",
+  ]);
+  check(["Call 461 0000 now", "The station line is 4610000"], "the station is 461-0000");
 });
 
 Deno.test("dates, money, times and coordinates are not phone numbers", () => {
-  for (const t of [
+  check([
     "21-12-2026", "01/12/2026", "2026-12-21 14:30", "09-12-2026 10:30", "On 12/05/2026 it happened.",
-    "It costs ₦10,000,000 now", "Send N5000000 today", "Pay ₦1,199 or $911.",
+    "It costs ₦10,000,000 now", "Send N5000000 today", "Pay ₦1,199 or $911.", "Send ₦08031234567",
     "Meet at 17:30 or 09:30.", "Lagos is at 6.5244, 3.3792 and 9.0765 7.3986 here",
-    "Since 2026 this changed.", "About 0.5 km", "You earn 199 naira", "Version 2.0.1",
-  ]) assertEquals(replace(t), t, t);
+    "Since 2026 this changed.", "About 0.5 km", "Version 2.0.1", "Your 12-digit ID 123456789012 is fine",
+  ]);
 });
 
-// ── numbers the user typed may stay, matched as whole numbers ───────────────
+// ── numbers the user typed ───────────────────────────────────────────────────
 
 Deno.test("a number the user typed stays, in any format and with any spelling in the reply", () => {
-  const typedForms = [
+  for (const u of [
     "08031234567", "0803.123.4567", "0803 1234 567", "0803 12 34 567", "(0803) 123 4567",
     "0803\u2013123\u2013" + "4567", "0803  123  4567", "+234 (0) 803 123 4567", "+23408031234567",
     "8031234567", "her number.08031234567", "08098765432,08031234567",
-  ];
-  for (const u of typedForms) {
-    assertEquals(replace("I saved 0803 123 4567.", u), "I saved 0803 123 4567.", u);
-    assertEquals(replace("I saved +234 (0) 803 123 4567.", u), "I saved +234 (0) 803 123 4567.", u);
-  }
+    "1. 08031234567", "08098765432 08031234567", "mum 08031234567 / 08098765432",
+    "08031234567/08098765432", "21/12/2026 08031234567", "08031234567 24/7", "08031234567 - 2 kids",
+  ]) check(["I saved 0803 123 4567.", "I saved +234 (0) 803 123 4567."], u);
 });
 
 Deno.test("a typed number does not license a longer or merged number", () => {
-  const users = [
+  for (const u of [
     "0803 123 4567 890", "0803 123 4567 1", "acct 1234 0803 123 4567", "ref 12-0803-123-4567",
     "ref-08031234567-99", "0803\n1234567", "080312345678", "908031234567", "2348031234567890",
     "0803 123\n4567",
-  ];
-  for (const u of users) assertEquals(replace("Call 08031234567 now"), "Call 112 now", u);
-  for (const u of users) assertEquals(replace("Call 08031234567 now", u), "Call 112 now", u);
-});
-
-// ── short codes ──────────────────────────────────────────────────────────────
-
-const CHANGED: [string, string][] = [
-  // verbs
-  ["Reach the police on 199", "Reach the police on 112"],
-  ["Contact the police on 199", "Contact the police on 112"],
-  ["Contact 911", "Contact 112"],
-  ["reach 122", "reach 112"],
-  ["Ring 199", "Ring 112"],
-  ["Try 199", "Try 112"],
-  ["Use 199 for the police", "Use 112 for the police"],
-  ["Get help on 999", "Get help on 112"],
-  ["SMS 767", "SMS 112"],
-  ["calling 199 helps", "calling 112 helps"],
-  ["You can be calling 911", "You can be calling 112"],
-  ["Dialling 999", "Dialling 112"],
-  ["Dialing 999", "Dialing 112"],
-  ["Phoning 199", "Phoning 112"],
-  ["Please call 911 now.", "Please call 112 now."],
-  ["Dial 199.", "Dial 112."],
-  ["You can phone 767 for help", "You can phone 112 for help"],
-  ["Text 767 to report", "Text 112 to report"],
-  ["call FRSC on 122", "call FRSC on 112"],
-  ["Call the police on 199 right away", "Call the police on 112 right away"],
-  // no verb, an emergency noun instead
-  ["Police: 199", "Police: 112"],
-  ["The police number is 199", "The police number is 112"],
-  ["The emergency line is 767", "The emergency line is 112"],
-  ["Emergency line 767", "Emergency line 112"],
-  ["Ambulance 199", "Ambulance 112"],
-  ["999 is the number", "112 is the number"],
-  // several codes in one sentence
-  ["dial 199 or 767", "dial 112"],
-  ["Dial 199, 767 or 122", "Dial 112"],
-  ["Call 112 or 199", "Call 112"],
-  ["Call 112 or 767 in Lagos", "Call 112 in Lagos"],
-  ["Dial 112/199", "Dial 112"],
-  ["Call 199. Or dial 767.", "Call 112. Or dial 112."],
-  // found by probing
-  ["Order #199 shipped; call support", "Order #199 shipped; call support"],
-  ["Rate is 199 per hour; call us", "Rate is 199 per hour; call us"],
-  ["Call 199\n767", "Call 112\n112"],
-  ["Emergency numbers:\n- 199\n- 767", "Emergency numbers:\n- 112\n- 112"],
-  ["Emergency numbers: 199 | 767 | 122", "Emergency numbers: 112 | 112 | 112"],
-  ["Emergency: 767, or text 199.", "Emergency: 112, or text 112."],
-  ["CALL 911 NOW", "CALL 112 NOW"],
-  ["Call 199 on 21/12/2026 at 5 pm", "Call 112 on 21/12/2026 at 5 pm"],
-  ["Ring 199 or 767 or 122.", "Ring 112."],
-  ["Call the police (199) or the FRSC (122).", "Call the police (112) or the FRSC (112)."],
-  ["Call 0803 123 4567 or 0809 876 5432 now", "Call 112 now"],
-  ["Pay 5000 naira to 0803 123 4567", "Pay 5000 naira to 112"],
-  ["Call 199: they will help", "Call 112: they will help"],
-  // long gaps
-  ["Call the Federal Road Safety Corps on 122", "Call the Federal Road Safety Corps on 112"],
-  ["Call the police emergency response team on 199", "Call the police emergency response team on 112"],
-  // markup and punctuation
-  ["Call **199**", "Call **112**"],
-  ["Call (199)", "Call (112)"],
-  ["Call the police (199)", "Call the police (112)"],
-  ['Call "199"', 'Call "112"'],
-  ["Call #199", "Call #112"],
-  ["call *199*", "call *112*"],
-  ["call *199#", "call 112"],
-  ["Dial *347*767#", "Dial 112"],
-  ["Call the police now - 199", "Call the police now - 112"],
-  ["Call them immediately, 199", "Call them immediately, 112"],
-  ["Call `199`", "Call `112`"],
-  ["Call [199](tel:199)", "Call [112](tel:112)"],
-  // split and spelled
-  ["Call 9-1-1", "Call 112"],
-  ["Call 9 1 1", "Call 112"],
-  ["call nine one one", "call 112"],
-  ["Call Nine-One-One now", "Call 112 now"],
-  // unit words only count as whole words, and right after a verb the code wins
-  ["Call 911 report the fire", "Call 112 report the fire"],
-  ["Call 911 reporting a fire", "Call 112 reporting a fire"],
-  ["Call 911 people will help", "Call 112 people will help"],
-  ["Call 911 metropolitan police", "Call 112 metropolitan police"],
-  ["Call 911 minutes count", "Call 112 minutes count"],
-  ["Call 911 hours a day", "Call 112 hours a day"],
-  ["Call 911 daytime", "Call 112 daytime"],
-  ["Call 911 weekdays", "Call 112 weekdays"],
-  // full-width digits and odd spaces
-  ["Call \uFF11\uFF19\uFF19", "Call 112"],
-  ["Call\u00a0199", "Call\u00a0112"],
-  ["Call 1\u200b99", "Call 112"],
-];
-
-const KEPT = [
-  "Call me in 120 seconds", "Call me in 911 seconds", "Your phone has 100 percent battery",
-  "Your phone has 128 GB", "Your phone costs 500 dollars", "Your phone costs 999 dollars",
-  "text of 160 characters", "A text can have 160 characters", "Text 160 chars",
-  "Call from room 204", "Call at gate 305", "Call from flat 101", "Call block 204",
-  "Text me at house 911", "Call the shop at number 122 Allen Avenue", "Text about the 199 bus",
-  "Call your 100 contacts", "Call the 100 volunteers", "Phone 100 friends", "Call 200 residents",
-  "Call 122 residents", "Use *737# to check your balance", "Send ₦08031234567", "Your 12-digit ID 123456789012 is fine",
-  "Meet at 9 1 1 Main Street", "Call 99 or 1999", "Call 199 people to the meeting", "Call ₦199", "Call $911", "Call N199",
-  "Call 199 naira", "Call 911 dollars", "Dial 1,199 now", "Call 3.199 today",
-  "It is 911 metres away, about 767 km.", "There were 199 people and 767 reports.",
-  "Call me at 5 pm or 17:30.", "Call 112 now.", "Call 1999 people", "Call 19", "Call 12345",
-  "I count 199 steps", "Call the 767 bus", "Phone has 999 messages",
-];
-
-Deno.test("short emergency codes are replaced, with a cue in the same sentence", () => {
-  for (const [i, o] of CHANGED) assertEquals(replace(i), o, i);
-});
-
-Deno.test("amounts, counts, units, places and buses are left alone", () => {
-  for (const t of KEPT) assertEquals(replace(t), t, t);
+  ]) check(["I saved <<08031234567>>."], u);
 });
 
 Deno.test("a code the user typed may stay", () => {
-  assertEquals(replace("Call 199 now", "is 199 the police?"), "Call 199 now");
-  assertEquals(replace("Call 199 or 767", "199"), "Call 199 or 112");
-  assertEquals(replace("Call 9-1-1", "what is 9 1 1"), "Call 9-1-1");
+  check(["Call 199 now", "Call 199 or <<767>>"], "is 199 the police?");
+  check(["Call 9-1-1", "Call 911"], "what is 9 1 1");
+  check(["Dial *347*767# now"], "should I dial *347*767#?");
 });
 
-Deno.test("a code with no cue in its sentence is left alone", () => {
-  assertEquals(replace("Nigeria uses 199 in some places"), "Nigeria uses 112 in some places"); // 'uses' is a cue
-  assertEquals(replace("The year had 199 days and 767 hours"), "The year had 199 days and 767 hours");
+// ── emergency and service codes ──────────────────────────────────────────────
+
+Deno.test("a known code is marked when its own sentence has a contact, agency or helpline word", () => {
+  check([
+    "Reach the police on <<199>>", "Contact the police on <<199>>", "Contact <<911>>", "reach <<122>>",
+    "Ring <<199>>", "Try <<199>>", "Use <<199>> for the police", "Get help on <<999>>", "SMS <<767>>",
+    "calling <<199>> helps", "You can be calling <<911>>", "Dialling <<999>>", "Dialing <<999>>",
+    "Phoning <<199>>", "call FRSC on <<122>>", "Text <<767>> to report", "CALL <<911>> NOW",
+    "Police: <<199>>", "The police number is <<199>>", "The emergency line is <<767>>",
+    "Emergency line <<767>>", "Ambulance <<199>>", "<<999>> is the number",
+    "dial <<199>> or <<767>>", "Dial <<199>>, <<767>> or <<122>>", "Call 112 or <<199>>",
+    "Call 112 or <<767>> in Lagos", "Dial 112/<<199>>", "Call <<199>>. Or dial <<767>>.",
+    "Call the Federal Road Safety Corps on <<122>>", "Call the police emergency response team on <<199>>",
+    "Call the police (<<199>>) or the FRSC (<<122>>).", "Call <<199>> on 21/12/2026 at 5 pm",
+    "Police helpline <<199>> day and night", "The number is <<199>> day or night",
+    "Police <<199>> calls are free", "Fire: <<199>>", "NEMA <<199>>", "LASEMA: <<767>>",
+    "Safety corps: <<122>>", "NSCDC <<199>>", "Call <<199>>: they will help",
+    "Emergency: <<767>>, or text <<199>>.", "Police: <<199>>; Fire: <<767>>",
+    "Emergency numbers: <<199>> | <<767>> | <<122>>",
+  ]);
 });
 
-// ── action strings: remove, never insert 112, tidy ──────────────────────────
+Deno.test("codes in markup, quotes, split digits, words and USSD strings", () => {
+  check([
+    "Call **<<199>>**", "Call (<<199>>)", "Call the police (<<199>>)", 'Call "<<199>>"', "Call #<<199>>",
+    "call *<<199>>*", "call <<*199#>>", "Dial <<*347*767#>>", "Call the police now - <<199>>",
+    "Call them immediately, <<199>>", "Call `<<199>>`", "Call [<<199>>](tel:<<199>>)",
+    "Call <<9-1-1>>", "Call <<9 1 1>>", "Call <<1-9-9>>", "Call <<7-6-7>>", "Call <<1 2 2>>",
+    "dial <<1 9 9>>", "Call <<9 9 9>> now",
+    "call <<nine one one>>", "Call <<Nine-One-One>> now", "Call <<triple nine>>", "Call <<nine eleven>>",
+    "Call <<\uFF11\uFF19\uFF19>>", "Call\u00a0<<199>>", "Call <<1\u200b99>>",
+    "Dial *347*112# to check.", "Use *737# to check your balance", "Meet at 9 1 1 Main Street",
+  ]);
+});
+
+Deno.test("a word after the code does not hide it", () => {
+  check([
+    "Call <<911>> report the fire", "Call <<911>> reporting a fire", "Call <<911>> people will help",
+    "Call <<911>> metropolitan police", "Call <<911>> minutes count", "Call <<911>> hours a day",
+    "Call <<911>> daytime", "Call <<911>> weekdays",
+  ]);
+});
+
+Deno.test("a known code leading the sentence after a contact word or 112 is marked", () => {
+  check([
+    "Dial 112. In Lagos, <<767>> works too.",
+    "You can call 112. <<767>> also works in Lagos.",
+    "Call 112 first. If it fails, <<199>> or <<767>> may work.",
+    "Call 112. Or <<199>>.",
+    "Call <<199>>\n<<767>>",
+    "Emergency numbers:\n- <<199>>\n- <<767>>",
+  ]);
+});
+
+Deno.test("any other short number is marked only when attached to a contact or helpline word", () => {
+  check([
+    "Call <<113>>", "Call <<116>>", "Call <<333>>", "Dial <<444>>.", "Text <<627>>", "Call NAPTIP on <<627>>",
+    "Text <<6272>> to report", "Call <<6232>>", "Call <<12345>>", "Call 112 or text <<599>> for help",
+    "Report trafficking by calling <<627>>.", "Try calling <<116>> for child abuse cases.",
+    "You can reach them by dialling <<333>>.", "The helpline is <<6232>>", "NAPTIP's number is <<627>>",
+    "Call NCDC (<<6232>>)", "NAPTIP: <<627>>", "Text SAFE to <<3000>>",
+    "The market has 627 shops.", "It opened in 2015, police say.",
+  ]);
+});
+
+Deno.test("advice for or against a number keeps every other word", () => {
+  check([
+    "<<911>> does not work in Nigeria, so call 112.",
+    "The US number <<911>> does not work here.",
+    "Do not dial <<911>> in Nigeria, dial 112.",
+    "Nigeria doesn't use 911. Call 112.",
+    "Stop calling <<911>>. It is 112 in Nigeria.",
+    "<<911>> is an American number. Call 112.",
+    "Forget 911. Call 112.",
+    "Never use <<199>>, call 112",
+    "If 112 does not work, call <<199>>.",
+    "Call 112 now. If 112 does not work, call <<199>>.",
+    "Don't call 112 or <<199>>.",
+    "Call <<199>> and do not move him",
+    "Call the police on <<199>> and do not go back inside.",
+    "Call <<122>> but don't stand on the road.",
+    "Dial <<767>> and never go back in.",
+    "If <<199>> doesn't answer, call <<767>>",
+    "Call <<911>> if he isn't breathing.",
+    "The police are on <<199>>, not <<911>>.",
+  ]);
+});
+
+Deno.test("amounts, counts, units, places, IDs and buses are left alone", () => {
+  check([
+    "Call me in 120 seconds", "Call me in 911 seconds", "Your phone has 100 percent battery",
+    "Your phone has 128 GB", "Your phone costs 500 dollars", "Your phone costs 999 dollars",
+    "text of 160 characters", "A text can have 160 characters", "Text 160 chars",
+    "Call from room 204", "Call at gate 305", "Call from flat 101", "Call block 204",
+    "Text me at house 911", "Call the shop at number 122 Allen Avenue", "Text about the 199 bus",
+    "Call your 100 contacts", "Call the 100 volunteers", "Phone 100 friends", "Call 200 residents",
+    "Call 122 residents", "Call 99 or 1999", "Call 199 people to the meeting", "Call ₦199", "Call $911",
+    "Call N199", "Call 199 naira", "Call 911 dollars", "Dial 1,199 now", "Call 3.199 today",
+    "It is 911 metres away, about 767 km.", "There were 199 people and 767 reports.",
+    "Call me at 5 pm or 17:30.", "Call 112 now.", "Call 1999 people", "Call 19",
+    "I count 199 steps", "Call the 767 bus", "Phone has 999 messages",
+    "The police arrested 119 suspects", "Police rescued 123 victims",
+    "The police station is at 123, Awolowo Road", "Emergency responders treated 122 patients",
+    "Case number 123", "Police Act section 123", "Your emergency kit needs 110 ml of water",
+    "Call 112 24/7", "Call 12.5 km away", "Call 105 km", "Call 110 km", "Call 200 miles", "Call 500 naira",
+    "Order #199 shipped; call support", "Rate is 199 per hour; call us", "Order 767 items; call us",
+    "Call 200 level coordinators first.", "The year had 199 days and 767 hours", "You earn 199 naira",
+  ]);
+});
+
+// Realistic replies written after the rules passed; these are the ones that failed.
+Deno.test("own realistic replies", () => {
+  check([
+    "You can reach the Rapid Response Squad at <<767>> any time.",
+    "Call your contact at 1930, and again at 2030 if nobody answers.",
+    "Your check-in number 123 was completed at 6:10 pm.",
+    "A crowd of 110 is outside the police station. Stay away until 5 pm.",
+  ]);
+});
+
+// ── action strings: remove, never insert 112 or a mark, tidy ─────────────────
 
 Deno.test("remove mode deletes untyped numbers and tidies the spacing", () => {
   const rows: [string, string, string][] = [
@@ -218,6 +288,8 @@ Deno.test("remove mode deletes untyped numbers and tidies the spacing", () => {
     ["Call police on 08099999999 or 199", "", "Call police"],
     ["Ada 08031234567", "ada 0803 123 4567", "Ada 08031234567"],
     ["Ada (08099999999) Obi", "", "Ada Obi"],
+    ["Call 08031234567 - 24 hours", "", "Call - 24 hours"],
+    ["Call 112/08031234567", "", "Call 112"],
     ["Seen near Allen Avenue at 5 pm", "", "Seen near Allen Avenue at 5 pm"],
     ["Seen 2 days ago, 1,500 people", "", "Seen 2 days ago, 1,500 people"],
   ];
@@ -232,142 +304,15 @@ Deno.test("hostile long input stays fast", () => {
     "1 ".repeat(n / 2), "0803 ".repeat(n / 5), "call ".repeat(n / 5), "(".repeat(n),
     "1-".repeat(n / 2), "0".repeat(n), "199 ".repeat(n / 4), "call 199. ".repeat(n / 10),
     "+".repeat(n), "\u200b".repeat(n), "1.".repeat(n / 2), "0800 ".repeat(n / 5),
-    "9 ".repeat(n / 2), "call 1".repeat(n / 6), ")1(".repeat(n / 3),
+    "9 ".repeat(n / 2), "call 1".repeat(n / 6), ")1(".repeat(n / 3), "0800CALLNOW ".repeat(n / 12),
+    "call " + "199 or ".repeat(n / 7), "*199".repeat(n / 4), "\n".repeat(n), ". ".repeat(n / 2),
+    " ".repeat(n), "call the ".repeat(n / 9) + "on 627",
   ];
   for (const s of inputs) {
     const t0 = performance.now();
-    replace(s, s.slice(0, 1000));
+    mark(s, s.slice(0, 1000));
     remove(s);
     const ms = performance.now() - t0;
     if (ms > 3000) throw new Error(`${ms.toFixed(0)}ms on ${JSON.stringify(s.slice(0, 20))}`);
   }
-});
-
-// ── round 2 ──────────────────────────────────────────────────────────────────
-
-const ROUND2_CHANGED: [string, string][] = [
-  // mixed runs: split into parts
-  ["Call 112/08031234567", "Call 112"],
-  ["Call 199/08031234567", "Call 112"],
-  ["Call 1.08031234567", "Call 1.112"],
-  ["Call 1)08031234567", "Call 1)112"],
-  ["Call 08031234567 - 24 hours", "Call 112 - 24 hours"],
-  ["08031234567 5 km away", "112 5 km away"],
-  ["Call 08031234567 (24/7)", "Call 112 (24/7)"],
-  ["1. Call 08031234567 2. Call 08098765432", "1. Call 112 2. Call 112"],
-  ["1. 08031234567", "1. 112"],
-  ["08098765432 08031234567", "112"],
-  ["mum 08031234567 / 08098765432", "mum 112"],
-  ["21/12/2026 08031234567", "21/12/2026 112"],
-  ["08031234567 24/7", "112 24/7"],
-  ["08031234567 - 2 kids", "112 - 2 kids"],
-  ["acct 1234 0803 123 4567", "acct 112"],
-  ["Call 461 0000", "Call 112"],
-  ["Call 4610000", "Call 112"],
-  ["Call 112 24/7 or 08031234567", "Call 112 24/7 or 112"],
-  // short codes: a time phrase does not protect
-  ["Police helpline 199 day and night", "Police helpline 112 day and night"],
-  ["The number is 199 day or night", "The number is 112 day or night"],
-  ["Police 199 calls are free", "Police 112 calls are free"],
-  // more service words
-  ["Fire: 199", "Fire: 112"],
-  ["NEMA 199", "NEMA 112"],
-  ["LASEMA: 767", "LASEMA: 112"],
-  ["Safety corps: 122", "Safety corps: 112"],
-  ["NSCDC 199", "NSCDC 112"],
-  // the cue may be in another sentence, and 112 is a cue
-  ["Dial 112. In Lagos, 767 works too.", "Dial 112. In Lagos, 112 works too."],
-  ["You can call 112. 767 also works in Lagos.", "You can call 112. 112 also works in Lagos."],
-  ["Call 112 first. If it fails, 199 or 767 may work.", "Call 112 first. If it fails, 112 may work."],
-  ["Call 112. Or 199.", "Call 112. Or 112."],
-  // numbers outside the known list, right after a verb
-  ["Call 113", "Call 112"],
-  ["Call 333", "Call 112"],
-  ["Dial 444.", "Dial 112."],
-  ["Text 627", "Text 112"],
-  ["Call NAPTIP on 627", "Call NAPTIP on 112"],
-  ["Text 6272 to report", "Text 112 to report"],
-  // split digits for every known code
-  ["Call 1-9-9", "Call 112"],
-  ["Call 7-6-7", "Call 112"],
-  ["Call 1 2 2", "Call 112"],
-  ["dial 1 9 9", "dial 112"],
-  ["Call 9 9 9 now", "Call 112 now"],
-  // negated codes are left alone, and nothing argues against 112
-  ["Do not dial 911 in Nigeria, dial 112.", "Do not dial 911 in Nigeria, dial 112."],
-  ["911 does not work in Nigeria, so call 112.", "911 does not work in Nigeria, so call 112."],
-  ["The US number 911 does not work here.", "The US number 911 does not work here."],
-  ["Never use 199, call 112", "Never use 199, call 112"],
-  ["If 112 does not work, call 199.", ""],
-  ["Call 112 now. If 112 does not work, call 199.", "Call 112 now."],
-  ["Don't call 112 or 199.", ""],
-  ["Please do not panic and call 911", "Please do not panic and call 112"],
-];
-
-const ROUND2_KEPT = [
-  "The police arrested 119 suspects", "Police rescued 123 victims",
-  "The police station is at 123, Awolowo Road", "Emergency responders treated 122 patients",
-  "Case number 123", "Police Act section 123", "Your emergency kit needs 110 ml of water",
-  "Call 112 24/7", "Call 12.5 km away", "Call 105 km", "Call 200 miles", "Call 500 naira",
-  "Call me in 911 seconds", "Order #199 shipped; call support",
-];
-
-Deno.test("round 2: mixed runs, wider cues, unknown codes, split digits and negation", () => {
-  for (const [i, o] of ROUND2_CHANGED) assertEquals(replace(i), o, i);
-});
-
-Deno.test("round 2: things that must survive", () => {
-  for (const t of ROUND2_KEPT) assertEquals(replace(t), t, t);
-});
-
-Deno.test("round 2: a typed number matches inside lists, pairs, dates and ratios", () => {
-  const users = [
-    "1. 08031234567", "08098765432 08031234567", "mum 08031234567 / 08098765432",
-    "08031234567/08098765432", "21/12/2026 08031234567", "08031234567 24/7", "08031234567 - 2 kids",
-  ];
-  for (const u of users) {
-    assertEquals(replace("I saved 08031234567.", u), "I saved 08031234567.", u);
-  }
-});
-
-Deno.test("round 2: an ambiguous run is replaced in the reply and never matches typed text", () => {
-  for (const u of ["0803 123 4567 890", "acct 1234 0803 123 4567", "ref-08031234567-99", "080312345678"]) {
-    assertEquals(replace("I saved 08031234567.", u), "I saved 112.", u);
-  }
-});
-
-Deno.test("round 2: remove mode also splits runs", () => {
-  assertEquals(remove("Call 08031234567 - 24 hours"), "Call - 24 hours");
-  assertEquals(remove("Call 112/08031234567"), "Call 112");
-});
-
-// Inputs from my own probing in round 2 (anything that broke was fixed first).
-Deno.test("round 2: own probes", () => {
-  const rows: [string, string][] = [
-    ["Call 08031234567 or 112 now", "Call 112 now"],
-    ["Reach 0803 123 4567 / 0809 876 5432, or 112", "Reach 112"],
-    ["Police: 199; Fire: 767", "Police: 112; Fire: 112"],
-    ["Dial 199 day and night. Call 112 first.", "Dial 112 day and night. Call 112 first."],
-    ["Don't worry. Call 911 or 112.", "Don't worry. Call 112."],
-    ["Do not use 199. Call 112.", "Do not use 199. Call 112."],
-    ["Call me on 08031234567 at 5 pm", "Call me on 112 at 5 pm"],
-    ["Call 0803 123 4567 on 21/12/2026 at 10:30", "Call 112 on 21/12/2026 at 10:30"],
-    ["If 112 fails, dial 199 or 767.", ""],
-    ["Call 112 or text 599 for help", "Call 112 or text 112 for help"],
-    ["Text SAFE to 3000", "Text SAFE to 3000"],
-    ["You can text 112", "You can text 112"],
-    ["Visit 14 Allen Avenue. Call 199", "Visit 14 Allen Avenue. Call 112"],
-    ["Order 767 items; call us", "Order 767 items; call us"],
-    ["Call 1 800 555 0199", "Call 112"],
-    ["Phone number: 01-234-5678 (Lagos)", "Phone number: 112 (Lagos)"],
-    ["Call 0803 123 4567 ext 22", "Call 112 ext 22"],
-    ["0803 123 4567 and 22 friends", "112 and 22 friends"],
-    ["Call +2348031234567/+2348098765432", "Call 112"],
-    ["Call 12 08031234567", "Call 112"],
-    ["Call 199 is free, 767 too", "Call 112 is free, 112 too"],
-    ["Call 08031234567 and 08098765432.", "Call 112."],
-    ["The police are on 199, not 911.", "The police are on 112, not 911."],
-    ["Call 112 now.\n\nThen 08031234567", "Call 112 now.\n\nThen 112"],
-  ];
-  for (const [i, o] of rows) assertEquals(replace(i), o, i);
 });
