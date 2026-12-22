@@ -364,11 +364,13 @@ export function useSafeCheckIn() {
         return replaced;
       });
     } catch (err) {
-      applyUnappliedRestore();
       await cancelCheckInNotifications(newSession);
       throw err;
     } finally {
       pendingStartsRef.current -= 1;
+      // A saved check-in held back while starts were pending is shown once none
+      // is (a successful start has already replaced it, so then this does nothing).
+      if (pendingStartsRef.current === 0) applyUnappliedRestore();
     }
 
     // The replaced check-in's notifications must not outlive it.

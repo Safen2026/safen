@@ -833,6 +833,72 @@ describe('useSafeCheckIn (restoring at app start)', () => {
       expect(saved().destination).toBe('Old Place');
       expect(cancelledIds()).toEqual(['new-1', 'new-2', 'new-3']);
     });
+
+    it('gives a missed saved check-in back, and alerts it, when the read finishes while a failed start is cancelling', async () => {
+      store.set(KEY, JSON.stringify(savedSession(-6 * MIN)));
+      const gate = deferred<void>();
+      readGate = gate.promise;
+      const { result } = await renderHook(() => useSafeCheckIn());
+      let n = 0;
+      schedule.mockImplementation(async () => {
+        if (++n === 2) throw new Error('scheduling failed');
+        return `new-${n}`;
+      });
+      // The saved check-in's read finishes while the failed start cancels new-1.
+      cancel.mockImplementation(async (id: string) => {
+        if (id !== 'new-1') return;
+        readGate = null;
+        gate.resolve();
+        for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
+      });
+      let failed = false;
+      await act(async () => { await result.current.startCheckIn(data).catch(() => { failed = true; }); });
+      await flush();
+      expect(failed).toBe(true);
+      expect(result.current.session?.destination).toBe('Old Place');
+      expect(result.current.isActive).toBe(true);
+      await waitFor(() => expect(notifyCheckInMissed).toHaveBeenCalledWith({ destination: 'Old Place' }));
+      await waitFor(() => expect(saved().contactsAlerted).toBe(true));
+      expect(saved().destination).toBe('Old Place');
+    });
+
+    it('with two starts pending, one failing does not bring back a missed saved check-in the other replaces', async () => {
+      store.set(KEY, JSON.stringify(savedSession(-6 * MIN)));
+      const gate = deferred<void>();
+      readGate = gate.promise;
+      const { result } = await renderHook(() => useSafeCheckIn());
+      const failGate = deferred<void>();
+      const okGate = deferred<void>();
+      let n = 0;
+      schedule.mockImplementation(async (req: { content: { body: string } }) => {
+        if (req.content.body.includes('Bad Place')) {
+          await failGate.promise;
+          throw new Error('scheduling failed');
+        }
+        await okGate.promise;
+        return `new-${++n}`;
+      });
+      let failing!: Promise<unknown>;
+      let succeeding!: Promise<unknown>;
+      await act(async () => {
+        failing = result.current.startCheckIn({ ...data, destination: 'Bad Place' }).catch(() => 'failed');
+        succeeding = result.current.startCheckIn(data);
+        await flush();
+      });
+      // The saved check-in is read (and held) while both starts are pending,
+      // then one start fails while the other is still pending.
+      readGate = null;
+      await act(async () => { gate.resolve(); await flush(); });
+      await act(async () => { failGate.resolve(); await failing; await flush(); });
+      expect(await failing).toBe('failed');
+      expect(result.current.session).toBeNull();
+      await act(async () => { okGate.resolve(); await succeeding; });
+      await flush();
+      expect(result.current.session?.destination).toBe('Airport');
+      expect(saved().destination).toBe('Airport');
+      expect(cancelledIds()).toEqual(['old-c', 'old-d', 'old-r']);
+      expect(notifyCheckInMissed).not.toHaveBeenCalledWith({ destination: 'Old Place' });
+    });
   });
 
   describe('who owns the saved check-in', () => {
