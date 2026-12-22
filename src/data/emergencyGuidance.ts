@@ -17,13 +17,14 @@ export interface GuidanceCardData {
   reviewedOn: string | null;
 }
 
+// These police pages block automated fetches. They open in a browser; the card reviewer must open them there.
 const POLICE_COOPERATE = {
   name: 'Nigeria Police advice to cooperate with kidnappers (Tribune)',
   url: 'https://tribuneonlineng.com/cooperate-with-kidnappers-for-your-safety-police-tell-nigerians',
 };
-const POLICE_KIDNAP_TIPS = {
-  name: 'Nigeria Police tips on surviving a kidnapping (Pulse)',
-  url: 'https://www.pulse.ng/story/nigeria-police-offer-tips-on-how-to-survive-a-kidnapping-2024081302570031059',
+const POLICE_NEWS = {
+  name: 'Nigeria Police Force news (npf.gov.ng)',
+  url: 'https://www.npf.gov.ng/news/details/579',
 };
 const POLICE_ROBBERY = {
   name: 'Nigeria Police on armed criminals (Channels TV)',
@@ -45,19 +46,15 @@ const FFS_FIRE = {
 export const EMERGENCY_GUIDANCE: readonly GuidanceCardData[] = [
   {
     topic: 'kidnap_threat',
-    title: 'If someone is trying to take you',
+    title: 'If you are being taken or held',
     steps: [
       'Stay as calm as you can and do what they tell you.',
       'Do not try a quick escape that you have not planned. It can be too risky.',
-      'If police come to rescue you, lie flat on the floor.',
-      'When you can do it safely, call 112.',
-      'If you can, swipe SOS to alert your contacts.',
+      'If you can do it without being seen, call 112.',
+      'If you can do it without being seen, swipe SOS to alert your contacts.',
     ],
-    avoid: [
-      'Do not fight or struggle with them.',
-      'Do not look them in the eye.',
-    ],
-    sources: [POLICE_COOPERATE, POLICE_KIDNAP_TIPS],
+    avoid: ['Do not fight or struggle with them.'],
+    sources: [POLICE_COOPERATE, POLICE_NEWS],
     status: 'draft',
     reviewer: null,
     reviewedOn: null,
@@ -67,7 +64,7 @@ export const EMERGENCY_GUIDANCE: readonly GuidanceCardData[] = [
     title: 'If you are being robbed',
     steps: [
       'Stay calm. Do what they ask. Your life matters more than your things.',
-      'Let the police go after the robbers. They are better able to catch them.',
+      'Let the police deal with the robbers. They are better able to catch them.',
       'When they have gone and you are safe, call 112.',
       'If you can, swipe SOS to alert your contacts.',
     ],
@@ -82,19 +79,15 @@ export const EMERGENCY_GUIDANCE: readonly GuidanceCardData[] = [
   },
   {
     topic: 'accident',
-    title: 'If you see a road crash',
+    title: 'At a road crash',
     steps: [
-      'Stay calm. A crash can be a shock.',
-      'Stop in a safe place. Switch off your engine and turn on your hazard lights.',
-      'If you have a warning triangle, put it behind the crash.',
-      'Call 112. Say where you are, using road landmarks or your phone map.',
-      'Keep the hurt person still. Talk to them softly.',
+      'Stay calm and call 112. Say where you are, using road landmarks or your phone map.',
+      'If you have a vehicle, switch off its engine and turn on the hazard lights.',
+      'If you stopped to help and have a warning triangle, put it behind the crash.',
+      'Keep a hurt person still. Talk to them softly.',
       'Let trained helpers treat the injuries. Do what the 112 operator tells you.',
     ],
-    avoid: [
-      'Do not let anyone smoke near the crash. Fuel may be leaking.',
-      'Do not move a hurt person if you can avoid it.',
-    ],
+    avoid: ['Do not let anyone smoke near the crash. Fuel may be leaking.'],
     sources: [FRSC_CRASH],
     status: 'draft',
     reviewer: null,
@@ -108,12 +101,11 @@ export const EMERGENCY_GUIDANCE: readonly GuidanceCardData[] = [
       'Smoke in the room? Get down low and go. Cover your nose and mouth with a damp cloth.',
       'Touch a closed door with the back of your hand. If it is hot, do not open it.',
       'Close doors and windows behind you as you leave.',
-      'Cannot get out? Close the door, stay low, open a window a little and signal for help.',
+      'Cannot get out? Close the door, put a wet cloth at its base, stay low, open a window a little and call out.',
       'If your clothes catch fire: stop, drop to the ground and roll.',
       'When you are out and safe, call 112.',
     ],
     avoid: [
-      'Do not open a hot door.',
       'Do not try to put out a large fire.',
       'Do not use water on an oil or electrical fire.',
     ],

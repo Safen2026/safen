@@ -1,16 +1,16 @@
 import React from 'react';
-import { Linking } from 'react-native';
 import { fireEvent, render, screen } from '@testing-library/react-native';
 import GuidanceCard from '../../src/components/mike/GuidanceCard';
+import { dialEmergencyNumber } from '../../src/utils/emergencyDial';
 import { EMERGENCY_GUIDANCE } from '../../src/data/emergencyGuidance';
 
+jest.mock('../../src/utils/emergencyDial', () => ({ dialEmergencyNumber: jest.fn() }));
+
+// The first render of a React Native tree is slow on CI.
 jest.setTimeout(30000);
 
 describe('GuidanceCard', () => {
-  beforeEach(() => {
-    jest.spyOn(Linking, 'openURL').mockResolvedValue(true);
-  });
-  afterEach(() => jest.restoreAllMocks());
+  beforeEach(() => jest.clearAllMocks());
 
   it('shows numbered steps, the Do not list, the draft label and the 112 button', async () => {
     const card = EMERGENCY_GUIDANCE.find((c) => c.topic === 'fire')!;
@@ -22,7 +22,7 @@ describe('GuidanceCard', () => {
     expect(screen.getByText(`\u2022 ${card.avoid[0]}`)).toBeTruthy();
     expect(screen.getByText('Draft, not approved')).toBeTruthy();
     await fireEvent.press(screen.getByLabelText('Call 112'));
-    expect(Linking.openURL).toHaveBeenCalledWith('tel:112');
+    expect(dialEmergencyNumber).toHaveBeenCalledWith('112', 'Emergency services');
   });
 
   it('shows the fallback when no approved card exists', async () => {
@@ -31,6 +31,6 @@ describe('GuidanceCard', () => {
     expect(screen.queryByText('Draft, not approved')).toBeNull();
     expect(screen.queryByText('Do not')).toBeNull();
     await fireEvent.press(screen.getByLabelText('Call 112'));
-    expect(Linking.openURL).toHaveBeenCalledWith('tel:112');
+    expect(dialEmergencyNumber).toHaveBeenCalledWith('112', 'Emergency services');
   });
 });

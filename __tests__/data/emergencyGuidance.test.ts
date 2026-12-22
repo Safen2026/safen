@@ -73,9 +73,31 @@ describe('emergency guidance data', () => {
   });
 
   it('never tells people to confront, chase or negotiate', () => {
-    const banned = /\b(fight back|confront|chase|negotiate|bargain|overpower)\b/i;
+    const banned = /\b(fight back|confront|chase|negotiate|bargain|overpower|go after|run after|pursue|follow them|resist)\b/i;
     for (const c of EMERGENCY_GUIDANCE) {
       for (const s of c.steps) expect(s).not.toMatch(banned);
     }
+  });
+
+  it('only offers 112 and SOS to a person being held when they can do it unseen', () => {
+    const card = EMERGENCY_GUIDANCE.find((c) => c.topic === 'kidnap_threat')!;
+    expect(card.title).toBe('If you are being taken or held');
+    for (const s of card.steps.filter((x) => /112|SOS/.test(x))) {
+      expect(s).toMatch(/without being seen/);
+    }
+  });
+
+  it('lists no source that is known to be dead', () => {
+    for (const c of EMERGENCY_GUIDANCE) {
+      for (const s of c.sources) expect(s.url).not.toContain('pulse.ng');
+    }
+  });
+
+  it('has no step that is repeated as a Do not line', () => {
+    const fire = EMERGENCY_GUIDANCE.find((c) => c.topic === 'fire')!;
+    expect(fire.avoid.some((a) => /hot door/i.test(a))).toBe(false);
+    const crash = EMERGENCY_GUIDANCE.find((c) => c.topic === 'accident')!;
+    expect(crash.title).toBe('At a road crash');
+    expect(crash.avoid.some((a) => /move a hurt/i.test(a))).toBe(false);
   });
 });

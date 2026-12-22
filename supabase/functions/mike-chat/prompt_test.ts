@@ -51,6 +51,14 @@ for (const [name, patterns] of RULES) {
   });
 }
 
+Deno.test("the guidance topic line only routes situations the cards cover", () => {
+  assert(PROMPT.includes(
+    'kidnap_threat: being taken or held. robbery: robbery, "one chance" or a home break-in. accident: road crashes. fire: any fire.',
+  ));
+  assertFalse(/being followed/.test(PROMPT));
+  assertFalse(/other accidents/.test(PROMPT));
+});
+
 Deno.test("the check-in line no longer uses the old wording", () => {
   assert(!PROMPT.includes("Say this when you suggest it"));
 });

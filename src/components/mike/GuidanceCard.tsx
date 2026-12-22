@@ -1,8 +1,9 @@
 import React, { useMemo } from 'react';
-import { Linking, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../../context/ThemeContext';
 import type { ThemeColors } from '../../constants/Theme';
+import { dialEmergencyNumber } from '../../utils/emergencyDial';
 import { getGuidance, type GuidanceTopic } from '../../data/emergencyGuidance';
 
 interface GuidanceCardProps {
@@ -21,7 +22,7 @@ export default function GuidanceCard({ topic, allowDrafts }: GuidanceCardProps) 
   const callButton = (
     <TouchableOpacity
       style={styles.callButton}
-      onPress={() => Linking.openURL('tel:112')}
+      onPress={() => dialEmergencyNumber('112', 'Emergency services')}
       accessibilityRole="button"
       accessibilityLabel="Call 112"
       activeOpacity={0.8}
