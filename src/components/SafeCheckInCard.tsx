@@ -59,14 +59,17 @@ type ActionBtnProps = {
   icon?: React.ComponentProps<typeof Ionicons>['name'];
   iconColor?: string;
   accessibilityLabel?: string;
+  /** The roomier 44-point button the idle card's Start uses. */
+  large?: boolean;
 };
-const ActionButton = React.memo(({ label, onPress, textColor, styles, bgColor, borderColor, icon, iconColor, accessibilityLabel }: ActionBtnProps) => {
+const ActionButton = React.memo(({ label, onPress, textColor, styles, bgColor, borderColor, icon, iconColor, accessibilityLabel, large }: ActionBtnProps) => {
   return (
     <TouchableOpacity
       style={[
         bgColor ? styles.capsuleBtn : styles.cancelBtn,
         bgColor ? { backgroundColor: bgColor } : { borderColor: borderColor },
-        icon && styles.safeBtn
+        icon && styles.safeBtn,
+        large && styles.largeBtn,
       ]}
       onPress={onPress}
       accessibilityRole="button"
@@ -131,9 +134,9 @@ export const SafeCheckInCard = React.memo(({
   // Idle state — subtle CTA
   return (
     <View style={styles.container}>
-      <StatusIcon name="timer-sand" color={colors.text.secondary} bgColor={`${colors.text.secondary}14`} styles={styles} />
+      <StatusIcon name="clock-outline" color={colors.text.primary} bgColor={`${colors.text.secondary}1F`} styles={styles} size={23} />
       <StatusText title="Safe Check-In" sub="Set a destination & safety timer" titleColor={colors.text.primary} subColor={colors.text.secondary} styles={styles} />
-      <ActionButton label="Start" accessibilityLabel="Start safe check-in" textColor={colors.text.primary} bgColor={`${colors.text.secondary}15`} onPress={onStart} styles={styles} />
+      <ActionButton label="Start" accessibilityLabel="Start safe check-in" textColor={colors.text.primary} bgColor={`${colors.text.secondary}1F`} onPress={onStart} styles={styles} large />
     </View>
   );
 });
@@ -146,12 +149,10 @@ const getStyles = (colors: ThemeColors) => StyleSheet.create({
     backgroundColor: colors.white,
     marginHorizontal: 16,
     paddingHorizontal: 16,
-    paddingVertical: 16,
+    paddingVertical: 13,
     marginBottom: 8,
     borderRadius: 16,
-    borderWidth: 1,
-    borderColor: colors.border,
-    gap: 14,
+    gap: 13,
   },
   expiredContainer: {
     marginHorizontal: 16,
@@ -169,12 +170,12 @@ const getStyles = (colors: ThemeColors) => StyleSheet.create({
   expiredActions: {
     flexDirection: 'row',
     gap: 10,
-    marginLeft: 50, // align with text block
+    marginLeft: 60, // align with text block
   },
   iconBox: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
+    width: 46,
+    height: 46,
+    borderRadius: 23,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -182,12 +183,12 @@ const getStyles = (colors: ThemeColors) => StyleSheet.create({
     flex: 1,
   },
   title: {
-    fontSize: 14,
-    fontWeight: '600',
+    fontSize: 15,
+    fontWeight: '700',
     marginBottom: 2,
   },
   sub: {
-    fontSize: 12,
+    fontSize: 13,
   },
   activeActions: {
     flexDirection: 'row',
@@ -202,6 +203,11 @@ const getStyles = (colors: ThemeColors) => StyleSheet.create({
   ctaText: {
     fontSize: 13,
     fontWeight: '700',
+  },
+  largeBtn: {
+    minHeight: 44,
+    paddingHorizontal: 17,
+    justifyContent: 'center',
   },
   safeBtn: {
     flexDirection: 'row',

@@ -38,10 +38,9 @@ export const WelcomeCard = React.memo(() => {
         accessibilityRole="button"
         accessibilityLabel="Update profile picture"
       >
-        {/* Avatar row */}
         <View style={styles.topRow}>
           <View style={styles.avatarWrap}>
-            <Avatar name={fullName} avatarUrl={avatarUrl} isLoading={uploading} size={52} />
+            <Avatar name={fullName} avatarUrl={avatarUrl} isLoading={uploading} size={50} />
             {!uploading && (
               <View style={[styles.cameraBadge, { backgroundColor: '#E02B2B', borderColor: colors.white }]}>
                 <Ionicons name="camera" size={9} color="#fff" />
@@ -58,14 +57,6 @@ export const WelcomeCard = React.memo(() => {
           </View>
         </View>
 
-        {/* Member badge & photo action indicator */}
-        <View style={styles.badgeRow}>
-          <View style={styles.premiumBadge}>
-            <Ionicons name="star" size={10} color="#F59E0B" />
-            <Text style={styles.premiumText}>Member</Text>
-          </View>
-          <Ionicons name="camera-outline" size={18} color={colors.text.secondary} />
-        </View>
       </TouchableOpacity>
 
       {/* Avatar picker bottom sheet */}
@@ -81,19 +72,15 @@ export const WelcomeCard = React.memo(() => {
 WelcomeCard.displayName = 'WelcomeCard';
 
 const getStyles = (colors: ThemeColors) => StyleSheet.create({
+  // The joined card on Home draws the background and border; this half sits inside it.
   card: {
     flex: 1,
-    backgroundColor: colors.white,
-    borderRadius: 16,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: colors.border,
+    justifyContent: 'center',
   },
   topRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    marginBottom: 10,
+    gap: 12,
   },
   avatarWrap: {
     position: 'relative',
@@ -119,33 +106,12 @@ const getStyles = (colors: ThemeColors) => StyleSheet.create({
     flex: 1,
   },
   greeting: {
-    fontSize: 12,
-    marginBottom: 1,
+    fontSize: 13,
+    lineHeight: 18,
   },
   name: {
-    fontSize: 20,
-    fontWeight: '800',
-    letterSpacing: -0.3,
-  },
-  badgeRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  premiumBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: '#FEF3C7',
-    borderRadius: 20,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderWidth: 1,
-    borderColor: '#F59E0B40',
-  },
-  premiumText: {
-    fontSize: 11,
+    fontSize: 18,
+    lineHeight: 23,
     fontWeight: '700',
-    color: '#B45309',
   },
 });

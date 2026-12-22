@@ -153,10 +153,13 @@ export default function HomeScreen() {
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}
       >
-        {/* 1. Welcome + Protection Status — side by side */}
-        <View style={styles.topRow}>
+        {/* 1. Welcome + GPS / Network / Battery — one joined card */}
+        <View
+          testID="home-status-card"
+          style={[styles.topRow, { backgroundColor: colors.white }]}
+        >
           <View style={styles.topRowLeft}><WelcomeCard /></View>
-          <View style={styles.topRowRight}><ProtectionStatusCard /></View>
+          <View style={[styles.topRowRight, { borderLeftColor: colors.border }]}><ProtectionStatusCard /></View>
         </View>
 
         {/* 1a. Permission warning banner — only shown when Location or Notifications
@@ -235,13 +238,21 @@ const styles = StyleSheet.create({
   },
   topRow: {
     flexDirection: 'row',
-    gap: 8,
+    alignItems: 'center',
     marginHorizontal: 16,
-    marginBottom: 4,
-    marginTop: 4,
+    marginBottom: 10,
+    marginTop: 8,
+    paddingVertical: 11,
+    paddingHorizontal: 14,
+    borderRadius: 16,
+    shadowColor: '#111A35',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    elevation: 1,
   },
   topRowLeft: { flex: 55 },
-  topRowRight: { flex: 45 },
+  topRowRight: { flex: 45, borderLeftWidth: 1, paddingLeft: 18 },
   sectionPad: {
     marginHorizontal: 16,
     marginBottom: 6,

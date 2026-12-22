@@ -21,13 +21,23 @@ import { useTheme } from '../context/ThemeContext';
 import { Shadows } from '../constants/Theme';
 
 // ─── Slider geometry ────────────────────────────────────────────────────────
-const CARD_HEIGHT  = 80;
+const CARD_HEIGHT  = 76;                                          // 2 * PADDING + THUMB_SIZE
 const PADDING      = 10;
 const THUMB_SIZE   = 56;                                          // slightly smaller than before
 const CARD_WIDTH   = Dimensions.get('window').width - 32;
 const SWIPE_RANGE  = CARD_WIDTH - THUMB_SIZE - PADDING * 2;
 const TRIGGER_AT   = SWIPE_RANGE * 0.72;
 // ────────────────────────────────────────────────────────────────────────────
+
+// The track's red gradient (top to bottom), drawn as thin bands: the app has no gradient library.
+const TRACK_TOP = [234, 11, 24];
+const TRACK_BOTTOM = [203, 4, 16];
+const TRACK_BANDS = 8;
+const TRACK_BAND_COLORS = Array.from({ length: TRACK_BANDS }, (_, i) => {
+  const t = i / (TRACK_BANDS - 1);
+  const [r, g, b] = TRACK_TOP.map((v, k) => Math.round(v + (TRACK_BOTTOM[k] - v) * t));
+  return `rgb(${r}, ${g}, ${b})`;
+});
 
 interface SOSButtonProps {
   /** The audience pill and its picker. Mike's SOS sheet states the audience itself and shows none. */
@@ -203,9 +213,10 @@ export const SOSButton = React.memo(({ showAudience = true }: SOSButtonProps) =>
     extrapolate: 'clamp',
   });
 
-  const trackBgColor = pan.interpolate({
+  // The track darkens as the thumb is dragged across.
+  const trackDarken = pan.interpolate({
     inputRange: [0, SWIPE_RANGE],
-    outputRange: ['#bb1616', '#4f0101'],
+    outputRange: [0, 0.75],
     extrapolate: 'clamp',
   });
 
@@ -214,8 +225,18 @@ export const SOSButton = React.memo(({ showAudience = true }: SOSButtonProps) =>
   const pulseSize   = THUMB_SIZE + 6; // same base size as thumb, grows via scale
 
   return (
-    <View style={styles.wrapper}>
-      <Animated.View style={[styles.track, { backgroundColor: trackBgColor }]} aria-busy={loading}>
+    <View style={styles.wrapper} testID="sos-control">
+      <Animated.View style={styles.track} aria-busy={loading}>
+
+        {/* Red gradient, then the darkening that follows the thumb */}
+        {TRACK_BAND_COLORS.map((color, i) => (
+          <View
+            key={i}
+            pointerEvents="none"
+            style={[styles.trackBand, { top: (i * CARD_HEIGHT) / TRACK_BANDS, backgroundColor: color }]}
+          />
+        ))}
+        <Animated.View pointerEvents="none" style={[styles.trackDarken, { opacity: trackDarken }]} />
 
         {/* Pulse ring 1 — moves with thumb via translateX: pan */}
         <Animated.View
@@ -297,13 +318,13 @@ export const SOSButton = React.memo(({ showAudience = true }: SOSButtonProps) =>
         {!loading && (
           <View style={styles.chevrons} pointerEvents="none">
             <Animated.View style={{ opacity: ch1 }}>
-              <MaterialCommunityIcons name="chevron-right" size={20} color="rgba(127,29,29,0.5)" />
+              <MaterialCommunityIcons name="chevron-right" size={22} color="#FFFFFF" />
             </Animated.View>
             <Animated.View style={[styles.chevronOverlap, { opacity: ch2 }]}>
-              <MaterialCommunityIcons name="chevron-right" size={20} color="rgba(127,29,29,0.5)" />
+              <MaterialCommunityIcons name="chevron-right" size={22} color="#FFFFFF" />
             </Animated.View>
             <Animated.View style={[styles.chevronOverlap, { opacity: ch3 }]}>
-              <MaterialCommunityIcons name="chevron-right" size={20} color="rgba(127,29,29,0.5)" />
+              <MaterialCommunityIcons name="chevron-right" size={22} color="#FFFFFF" />
             </Animated.View>
           </View>
         )}
@@ -325,14 +346,9 @@ export const SOSButton = React.memo(({ showAudience = true }: SOSButtonProps) =>
           accessibilityRole="button"
           accessibilityLabel={`SOS Broadcast audience is ${SCOPE_OPTIONS[broadcastScope].title}. Tap to change.`}
         >
-          <Ionicons
-            name={SCOPE_OPTIONS[broadcastScope].icon}
-            size={13}
-            color={SCOPE_OPTIONS[broadcastScope].accentColor}
-          />
           <Text style={[styles.ambientPillText, { color: colors.text.secondary }]}>
             Audience:{' '}
-            <Text style={[styles.ambientPillHighlight, { color: SCOPE_OPTIONS[broadcastScope].accentColor }]}>
+            <Text style={[styles.ambientPillHighlight, { color: colors.text.primary }]}>
               {SCOPE_OPTIONS[broadcastScope].badge}
             </Text>
           </Text>
@@ -367,20 +383,31 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     overflow: 'hidden',
     position: 'relative',
+    backgroundColor: '#CB0410',
     ...Shadows.sos,
+  },
+  trackBand: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    height: CARD_HEIGHT / TRACK_BANDS + 1,
+  },
+  trackDarken: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: '#4f0101',
   },
   thumb: {
     width:  THUMB_SIZE,
     height: THUMB_SIZE,
     borderRadius: THUMB_SIZE / 2,
-    borderColor: '#941111',
-    borderWidth: 3.5,
+    borderColor: '#6E0509',
+    borderWidth: 2,
     justifyContent: 'center',
     alignItems: 'center',
     position: 'absolute',
     left: PADDING,
     zIndex: 3,
-    backgroundColor: '#880d0fa3',   // deep red base
+    backgroundColor: '#8F0A10',   // deep red base
     overflow: 'hidden',
     // Strong shadow = pop-out depth
     shadowColor: '#420404',
@@ -402,8 +429,8 @@ const styles = StyleSheet.create({
   thumbText: {
     color: '#fff',
     fontWeight: '900',
-    fontSize: 13,
-    letterSpacing: 1.5,
+    fontSize: 15,
+    letterSpacing: 0.5,
     textShadowColor: 'rgba(0,0,0,0.25)',
     textShadowOffset: { width: 1, height: 4 },
     textShadowRadius: 2,
