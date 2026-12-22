@@ -17,6 +17,7 @@ import { ActiveTripShareCard } from '../../src/components/ActiveTripShareCard';
 import { ContactDetailsModal, Contact } from '../../src/components/ContactDetailsModal';
 import { useContacts } from '../../src/hooks/useContacts';
 import { isValidPhone } from '../../src/utils/contactUtils';
+import { matchShareContact } from '../../src/utils/contactMatch';
 import { isStampFresh, newStamp, onPrefill, takePrefillWithStamp, toContactForm, type PrefillStamp } from '../../src/lib/prefill';
 import { ContactCard } from '../../src/components/contacts/ContactCard';
 import { ContactListEmptyState } from '../../src/components/contacts/ContactListEmptyState';
@@ -128,6 +129,20 @@ export default function ContactsScreen() {
     [takeContactPrefill]
   );
 
+  // A trip share Mike prepared waits for the contact list, then opens the
+  // existing share sheet for the one matching contact. Nothing starts until
+  // the user presses a duration in that sheet.
+  const [pendingShare, setPendingShare] = useState<{ name: string | null; stamp: PrefillStamp } | null>(null);
+  const takeShareTripPrefill = useCallback(() => {
+    const taken = takePrefillWithStamp('shareTrip');
+    if (taken) setPendingShare({ name: taken.value?.contactName ?? null, stamp: taken.stamp });
+  }, []);
+  useFocusEffect(takeShareTripPrefill);
+  useEffect(
+    () => onPrefill('shareTrip', () => { if (isFocusedRef.current) takeShareTripPrefill(); }),
+    [takeShareTripPrefill]
+  );
+
   const openAddWith = useCallback((form: FormData) => {
     if (contacts.length >= MAX_CONTACTS) {
       customAlert('Limit Reached', `You can only add up to ${MAX_CONTACTS} emergency contacts.`);
@@ -143,10 +158,10 @@ export default function ContactsScreen() {
   const countKnown = !loading && (firstFetchDone || waitedLongEnough || contacts.length > 0);
 
   useEffect(() => {
-    if (!pendingAdd || countKnown) return;
+    if ((!pendingAdd && !pendingShare) || countKnown) return;
     const timer = setTimeout(() => setWaitedLongEnough(true), COUNT_WAIT_MS);
     return () => clearTimeout(timer);
-  }, [pendingAdd, countKnown]);
+  }, [pendingAdd, pendingShare, countKnown]);
 
   useEffect(() => {
     // Only while this tab is on screen: a waiting form never opens over another tab.
@@ -164,6 +179,28 @@ export default function ContactsScreen() {
     }
     openAddWith(pendingAdd.form);
   }, [pendingAdd, countKnown, isFocused, sheetVisible, openAddWith]);
+
+  useEffect(() => {
+    if (!pendingShare || !countKnown || !isFocused) return;
+    setPendingShare(null);
+    if (!isStampFresh(pendingShare.stamp)) return;
+    if (showShareModal) {
+      showToast({ title: 'Finish this form first, then ask Mike again.', icon: 'information-circle' });
+      return;
+    }
+    const match = matchShareContact(contacts, pendingShare.name);
+    if (!match) {
+      showToast({ title: 'Choose who to share your trip with', icon: 'information-circle' });
+      return;
+    }
+    setShareTripContact({
+      id: match.id,
+      contactUserId: match.contact_user_id as string,
+      name: match.name,
+      avatarUrl: match.avatar_url,
+    });
+    setShowShareModal(true);
+  }, [pendingShare, countKnown, isFocused, showShareModal, contacts]);
 
   const openEditSheet = useCallback((contact: Contact) => {
     setSelectedContact(null);

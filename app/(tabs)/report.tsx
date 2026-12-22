@@ -1,9 +1,12 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
+import { useFocusEffect } from 'expo-router';
 import { View, StyleSheet, KeyboardAvoidingView, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '../../src/context/ThemeContext';
 import type { ThemeColors } from '../../src/constants/Theme';
 import { showToast } from '../../src/utils/toast';
+import { customAlert } from '../../src/utils/customAlert';
+import { isStampFresh, onPrefill, takePrefillWithStamp, type PrefillMap, type PrefillStamp } from '../../src/lib/prefill';
 import { useReport } from '../../src/hooks/useReport';
 import { useReportMedia } from '../../src/hooks/useReportMedia';
 import { useReportLocation } from '../../src/hooks/useReportLocation';
@@ -164,6 +167,67 @@ export default function ReportScreen() {
     setLastSeenAt(null);
     setPoliceReference('');
   }, [clearMedia, clearLocation, defaultScope]);
+
+  // A report Mike prepared. It is applied to the existing form only; nothing
+  // is submitted until the user presses Submit. A report the user already
+  // started is only replaced after they say so.
+  const isFocusedRef = useRef(false);
+  const applyPrefillRef = useRef<(value: PrefillMap['report'], stamp: PrefillStamp) => void>(() => {});
+  applyPrefillRef.current = (value, stamp) => {
+    const apply = () => {
+      handleCloseSuccess();
+      setSelectedType(value.category);
+      setDetailsText(value.details);
+      const seen = value.lastSeenAt ? new Date(value.lastSeenAt) : null;
+      setLastSeenAt(seen && !Number.isNaN(seen.getTime()) ? seen : null);
+      setPoliceReference(value.policeReference ?? '');
+    };
+    const started =
+      step > 1 || !!location || !!address.trim() || mediaFiles.length > 0 || !!detailsText.trim() ||
+      !!locationDetails.trim() || !!policeReference.trim() || !!lastSeenAt;
+    if (loading || recording) {
+      showToast({ title: 'Finish this form first, then ask Mike again.', icon: 'information-circle' });
+      return;
+    }
+    if (!started) {
+      apply();
+      return;
+    }
+    // The alert is one shared dialog (back can close it without a button), so a newer prompt simply replaces an older one.
+    customAlert(
+      'Replace the report you started?',
+      'Mike prepared a different report. Replacing it clears what you have entered so far.',
+      [
+        { text: 'Keep my report', style: 'cancel' },
+        {
+          text: 'Replace',
+          style: 'destructive',
+          onPress: () => {
+            if (isStampFresh(stamp)) apply();
+          },
+        },
+      ]
+    );
+  };
+
+  const takeReportPrefill = useCallback(() => {
+    const taken = takePrefillWithStamp('report');
+    if (taken) applyPrefillRef.current(taken.value, taken.stamp);
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      isFocusedRef.current = true;
+      takeReportPrefill();
+      return () => { isFocusedRef.current = false; };
+    }, [takeReportPrefill])
+  );
+
+  // A prefill can also arrive while this screen is already open.
+  useEffect(
+    () => onPrefill('report', () => { if (isFocusedRef.current) takeReportPrefill(); }),
+    [takeReportPrefill]
+  );
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
