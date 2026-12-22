@@ -17,7 +17,7 @@ export const ACCESS_TIMEOUT_MS = 8_000;
 /** What the chat shows when a send fails. Every one points to SOS and 112. */
 export const MIKE_ERROR_TEXT = {
   offline: "You seem to be offline. If you're in danger, call 112 or swipe SOS. Quick help still works.",
-  unavailable: "Mike can't reply right now. If you're in danger, call 112 or swipe SOS.",
-  limited: "You've used today's messages with Mike. SOS, 112 and quick help still work.",
-  disabled: "Mike isn't available yet. SOS, 112 and quick help still work.",
+  unavailable: `${ASSISTANT_NAME} can't reply right now. If you're in danger, call 112 or swipe SOS.`,
+  limited: `You've used today's messages with ${ASSISTANT_NAME}. SOS, 112 and quick help still work.`,
+  disabled: `${ASSISTANT_NAME} isn't available yet. SOS, 112 and quick help still work.`,
 } as const;

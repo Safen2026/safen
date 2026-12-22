@@ -104,6 +104,19 @@ describe('send', () => {
     expect(mikeSession.getState()!.items.filter((i) => i.role === 'user')).toHaveLength(1);
   });
 
+  it('keeps the text of a refused second send in the draft', async () => {
+    const d = deferred<ChatResponse>();
+    mockSend.mockReturnValue(d.promise);
+    mikeSession.open('u1');
+    const a = mikeSession.send('one');
+    const b = mikeSession.send('two');
+    expect(mikeSession.getState()!.draft).toBe('two');
+    d.resolve(reply());
+    await Promise.all([a, b]);
+    expect(mockSend).toHaveBeenCalledTimes(1);
+    expect(mikeSession.getState()!.draft).toBe('two');
+  });
+
   it('ignores blank text and does nothing when closed', async () => {
     await mikeSession.send('x');
     mikeSession.open('u1');
@@ -345,8 +358,8 @@ describe('showSafety (SOS and 112 appear when needed, then stay)', () => {
     await stays(reply({ status }));
   });
 
-  it('turns on at once when a send gets no answer in 25 seconds, and stays', async () => {
-    // The 25 s timer lives in sendToMike (tested in mike.test.ts); here it arrives as unavailable.
+  it('turns on when sendToMike reports unavailable (what it returns after 25 seconds), and stays', async () => {
+    // The 25 s timer itself is tested in mike.test.ts; here the mocked sendToMike returns its result.
     await stays(reply({ status: 'unavailable', actions: [{ type: 'show_sos' }] }));
   });
 

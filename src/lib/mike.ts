@@ -84,7 +84,7 @@ const MIN_CHECK_IN_MINUTES = 1;
 const MAX_CHECK_IN_MINUTES = 43200;
 const MAX_TEXT = 4000;
 
-const SOS_AND_112: MikeAction[] = [{ type: 'show_helpline', state_code: null }, { type: 'show_sos' }];
+const sosAnd112 = (): MikeAction[] => [{ type: 'show_helpline', state_code: null }, { type: 'show_sos' }];
 
 /** What the chat gets when the request fails or the answer cannot be trusted. Always points to SOS and 112. */
 function failure(status: 'unavailable' | 'offline'): ChatResponse {
@@ -93,7 +93,7 @@ function failure(status: 'unavailable' | 'offline'): ChatResponse {
     text: MIKE_ERROR_TEXT[status],
     immediate_danger: false,
     guidance_topic: null,
-    actions: SOS_AND_112,
+    actions: sosAnd112(),
     updates: null,
     remaining: null,
   };
@@ -221,7 +221,7 @@ export async function sendToMike(messages: ChatMessage[]): Promise<ChatResponse>
       timer = setTimeout(() => resolve(null), MIKE_TIMEOUT_MS);
     });
     const call = supabase.functions
-      .invoke('mike-chat', { body: { messages } })
+      .invoke('mike-chat', { body: { messages }, timeout: MIKE_TIMEOUT_MS })
       .then((r) => r as { data: unknown; error: { name?: string } | null });
 
     const res = await Promise.race([call, timeout]);

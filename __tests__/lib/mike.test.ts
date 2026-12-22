@@ -2,8 +2,11 @@
  * Tests for src/lib/mike.ts (the client for the mike-chat function) and
  * src/hooks/useMikeAccess.ts. supabase is mocked: no network.
  */
+import { readFileSync } from 'fs';
+import { join } from 'path';
 import { act, renderHook, waitFor } from '@testing-library/react-native';
 import { sendToMike } from '../../src/lib/mike';
+import { ASSISTANT_NAME, MIKE_ERROR_TEXT, MIKE_TIMEOUT_MS } from '../../src/constants/mike';
 import { useMikeAccess } from '../../src/hooks/useMikeAccess';
 
 jest.setTimeout(30000);
@@ -43,7 +46,7 @@ describe('sendToMike', () => {
     expect(res.text).toBe('Here is some help.');
     expect(res.guidance_topic).toBe('fire');
     expect(res.remaining).toBe(5);
-    expect(mockInvoke).toHaveBeenCalledWith('mike-chat', { body: { messages: MSGS } });
+    expect(mockInvoke).toHaveBeenCalledWith('mike-chat', { body: { messages: MSGS }, timeout: MIKE_TIMEOUT_MS });
   });
 
   it.each([
@@ -136,12 +139,21 @@ describe('sendToMike', () => {
     await expect(p).resolves.toMatchObject({ status: 'unavailable' });
   });
 
+  it('gives each failure its own actions list', async () => {
+    mockInvoke.mockRejectedValue(new Error('boom'));
+    const a = await sendToMike(MSGS);
+    const b = await sendToMike(MSGS);
+    expect(a.actions).not.toBe(b.actions);
+    expect(a.actions[0]).not.toBe(b.actions[0]);
+  });
+
   it('does not log message text', async () => {
     const log = jest.spyOn(console, 'log').mockImplementation(() => {});
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const error = jest.spyOn(console, 'error').mockImplementation(() => {});
     mockInvoke.mockResolvedValue({ data: okBody(), error: null });
     await sendToMike([{ role: 'user', text: 'secret words' }]);
-    expect(JSON.stringify([...log.mock.calls, ...warn.mock.calls])).not.toContain('secret words');
+    expect(JSON.stringify([...log.mock.calls, ...warn.mock.calls, ...error.mock.calls])).not.toContain('secret words');
   });
 });
 
@@ -189,5 +201,16 @@ describe('useMikeAccess', () => {
       await jest.advanceTimersByTimeAsync(8_000);
     });
     expect(result.current).toBe('quick_help');
+  });
+});
+
+describe('visible error text', () => {
+  it('writes the assistant name only through ASSISTANT_NAME', () => {
+    const unnamed = Object.values(MIKE_ERROR_TEXT).filter((t) => t.includes(ASSISTANT_NAME));
+    expect(unnamed.length).toBeGreaterThan(0);
+    const source = readFileSync(join(__dirname, '../../src/constants/mike.ts'), 'utf8');
+    const lines = source.split('\n').filter((l: string) => /^\s+(offline|unavailable|limited|disabled):/.test(l));
+    expect(lines.length).toBe(4);
+    lines.forEach((l: string) => expect(l).not.toMatch(/Mike/));
   });
 });

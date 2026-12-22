@@ -124,7 +124,10 @@ export const mikeSession = {
   /** Adds the message and asks Mike. A send while one is pending joins it: one request. */
   send(text: string): Promise<void> {
     if (!state) return Promise.resolve();
-    if (state.pending) return inflight ?? Promise.resolve();
+    if (state.pending) {
+      update({ draft: text }); // refused, so the words stay in the box
+      return inflight ?? Promise.resolve();
+    }
     const clean = text.trim().slice(0, MAX_USER_CHARS).trim();
     if (clean === '') return Promise.resolve();
     update({
