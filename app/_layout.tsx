@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { View, Image } from 'react-native';
+import { View, Image, AppState } from 'react-native';
 import { Session } from '@supabase/supabase-js';
 import { supabase, getAuthSessionWithOfflineFallback } from '../src/lib/supabase';
 import { SessionContext } from '../src/context/SessionContext';
@@ -18,6 +18,7 @@ import { HapticsProvider } from '../src/context/HapticsContext';
 import { AlertProvider } from '../src/context/AlertContext';
 import { NotificationsProvider } from '../src/context/NotificationsContext';
 import { clearPrefills } from '../src/lib/prefill';
+import { mikeSession } from '../src/lib/mikeSession';
 import '../src/services/backgroundLocation';
 
 export default function RootLayout() {
@@ -46,6 +47,7 @@ export default function RootLayout() {
       if (!isMounted) return;
       if (event === 'SIGNED_OUT') {
         clearPrefills();
+        mikeSession.close();
         setSession(null);
         return;
       }
@@ -58,8 +60,11 @@ export default function RootLayout() {
       });
     });
 
+    const appState = AppState.addEventListener('change', (next) => mikeSession.handleAppState(next));
+
     return () => {
       isMounted = false;
+      appState.remove();
       subscription.unsubscribe();
     };
   }, []);
