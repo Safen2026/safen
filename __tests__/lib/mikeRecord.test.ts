@@ -211,6 +211,52 @@ describe('record store', () => {
     expect((await s.list(U_A)).unreadable).toEqual(['a']);
   });
 
+  it('never purges a record because a read failed', async () => {
+    const { deps, store, mtimes } = memoryDeps();
+    const s = createRecordStore(deps);
+    const now = 1_800_000_000_000;
+    await s.save(U_A, rec('kept', { updatedAt: now - 90 * DAY, kept: true }));
+    await s.save(U_A, rec('plain', { updatedAt: now - 90 * DAY }));
+    for (const p of store.keys()) mtimes.set(p, now - 90 * DAY);
+    const realRead = deps.files.read;
+    deps.files.read = async () => {
+      throw new Error('i/o');
+    };
+    expect(await s.purgeExpired(U_A, now)).toBe(0);
+    expect(store.size).toBe(2);
+    deps.files.read = realRead;
+    expect(await s.purgeExpired(U_A, now)).toBe(1); // 'plain' by updatedAt; kept stays
+    expect((await s.list(U_A)).records.map((r) => r.id)).toEqual(['kept']);
+  });
+
+  it('refuses a save that cannot check the stored copy', async () => {
+    const { deps, store } = memoryDeps();
+    const s = createRecordStore(deps);
+    await s.save(U_A, rec('chat-1'));
+    await s.setKept(U_A, 'chat-1', true);
+    const before = [...store.values()][0].slice();
+    const realRead = deps.files.read;
+    deps.files.read = async () => {
+      throw new Error('i/o');
+    };
+    await expect(s.save(U_A, rec('chat-1', { updatedAt: 9 }))).rejects.toThrow();
+    deps.files.read = realRead;
+    expect(Buffer.from([...store.values()][0]).equals(Buffer.from(before))).toBe(true);
+  });
+
+  it('purges old leftover .tmp files but not recent ones', async () => {
+    const { deps, store, mtimes } = memoryDeps();
+    const s = createRecordStore(deps);
+    const now = 1_800_000_000_000;
+    const dir = `mike-records/${U_A}`;
+    store.set(`${dir}/old1.bin.tmp`, new Uint8Array(3));
+    store.set(`${dir}/new1.bin.tmp`, new Uint8Array(3));
+    mtimes.set(`${dir}/old1.bin.tmp`, now - 31 * DAY);
+    mtimes.set(`${dir}/new1.bin.tmp`, now - 1 * DAY);
+    expect(await s.purgeExpired(U_A, now)).toBe(1);
+    expect([...store.keys()]).toEqual([`${dir}/new1.bin.tmp`]);
+  });
+
   it('removeAll waits for a save in flight', async () => {
     const { deps, store, keys } = memoryDeps();
     const realWrite = deps.files.writeAtomic;

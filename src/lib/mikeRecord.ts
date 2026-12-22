@@ -40,6 +40,7 @@ const ROOT = 'mike-records';
 const EXT = '.bin';
 const NONCE_BYTES = 24;
 const KEY_BYTES = 32;
+const READ_FAILED = Symbol('read failed');
 const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 const SAFE_SEGMENT = /^[A-Za-z0-9-]{1,80}$/;
 const SAVE_FAILED_TITLE = "This chat couldn't be saved on your phone";
@@ -113,16 +114,26 @@ export function createRecordStore(deps: RecordDeps) {
     return out;
   }
 
-  /** Returns null for any file that cannot be opened, whatever the reason. */
-  async function open(key: Uint8Array, userId: string, id: string): Promise<MikeRecord | null> {
+  /** Opens bytes already read: null when they fail to decrypt or parse (tampered, other key). */
+  function decode(key: Uint8Array, userId: string, id: string, bytes: Uint8Array): MikeRecord | null {
     try {
-      const bytes = await deps.files.read(pathOf(userId, id));
       const plain = xchacha20poly1305(key, bytes.slice(0, NONCE_BYTES), aad(userId, id)).decrypt(bytes.slice(NONCE_BYTES));
       const r = JSON.parse(decoder.decode(plain)) as MikeRecord;
       return r && r.id === id && Array.isArray(r.items) ? r : null;
     } catch {
       return null;
     }
+  }
+
+  /** The record; null if its bytes were read but cannot be opened; READ_FAILED if reading itself failed. */
+  async function open(key: Uint8Array, userId: string, id: string): Promise<MikeRecord | null | typeof READ_FAILED> {
+    let bytes: Uint8Array;
+    try {
+      bytes = await deps.files.read(pathOf(userId, id));
+    } catch {
+      return READ_FAILED;
+    }
+    return decode(key, userId, id, bytes);
   }
 
   async function write(userId: string, key: Uint8Array, r: MikeRecord): Promise<void> {
@@ -140,7 +151,7 @@ export function createRecordStore(deps: RecordDeps) {
     for (const id of ids) {
       if (!SAFE_SEGMENT.test(id)) continue; // not ours; never opened
       const r = await open(key, userId, id);
-      if (r) records.push(r);
+      if (r && r !== READ_FAILED) records.push(r);
       else unreadable.push(id);
     }
     records.sort((a, b) => b.updatedAt - a.updatedAt);
@@ -157,7 +168,9 @@ export function createRecordStore(deps: RecordDeps) {
       pathOf(userId, r.id); // validates both
       await enqueueFor(userId, r.id, async () => {
         const key = await keyForWriting(userId);
-        const stored = await open(key, userId, r.id);
+        const exists = (await recordIds(userId)).includes(r.id);
+        const stored = exists ? await open(key, userId, r.id) : null;
+        if (stored === READ_FAILED) throw new Error('record could not be read'); // never overwrite what we could not check
         await write(userId, key, { ...r, kept: stored ? stored.kept : r.kept });
       });
     },
@@ -169,7 +182,7 @@ export function createRecordStore(deps: RecordDeps) {
       await enqueueFor(userId, id, async () => {
         const key = await usableKey(userId);
         const stored = key ? await open(key, userId, id) : null;
-        if (!key || !stored) throw new Error('record cannot be opened');
+        if (!key || !stored || stored === READ_FAILED) throw new Error('record cannot be opened');
         await write(userId, key, { ...stored, kept });
       });
     },
@@ -204,25 +217,42 @@ export function createRecordStore(deps: RecordDeps) {
     },
 
     /**
-     * Deletes unkept records last updated over 30 days ago. A file that cannot be opened with
-     * the current key goes once the file itself is over 30 days old (kept if its age is unknown).
+     * Deletes unkept records last updated over 30 days ago. A file whose bytes were read but
+     * cannot be opened with the current key goes once the file itself is over 30 days old; a
+     * file that could not be read is never deleted. Leftover .tmp files follow the same age rule.
+     * Each file is checked and removed inside its own queue.
      */
     async purgeExpired(userId: string, now: number): Promise<number> {
-      const { records, unreadable } = await readAll(userId);
+      segment(userId);
+      const key = await usableKey(userId);
+      const old = async (path: string) => {
+        const at = deps.files.modifiedAt ? await deps.files.modifiedAt(path) : null;
+        return at !== null && now - at > RETENTION_MS;
+      };
       let removed = 0;
-      for (const r of records) {
-        if (!r.kept && now - r.updatedAt > RETENTION_MS) {
-          await removeRecord(userId, r.id);
-          removed += 1;
-        }
-      }
-      if (unreadable.length > 0 && deps.files.modifiedAt) {
-        for (const id of unreadable) {
-          const at = await deps.files.modifiedAt(pathOf(userId, id));
-          if (at !== null && now - at > RETENTION_MS) {
-            await removeRecord(userId, id);
-            removed += 1;
+      for (const id of await recordIds(userId)) {
+        if (!SAFE_SEGMENT.test(id)) continue;
+        const path = pathOf(userId, id);
+        removed += await enqueueFor(userId, id, async () => {
+          let bytes: Uint8Array;
+          try {
+            bytes = await deps.files.read(path);
+          } catch {
+            return 0; // could not read: keep it
           }
+          const r = key ? decode(key, userId, id, bytes) : null;
+          const expired = r ? !r.kept && now - r.updatedAt > RETENTION_MS : await old(path);
+          if (!expired) return 0;
+          await deps.files.remove(path);
+          return 1;
+        });
+      }
+      const dir = dirOf(userId);
+      for (const name of await deps.files.list(dir)) {
+        if (!/^[A-Za-z0-9-]{1,80}\.bin\.tmp$/.test(name)) continue;
+        if (await old(`${dir}/${name}`)) {
+          await deps.files.remove(`${dir}/${name}`);
+          removed += 1;
         }
       }
       return removed;
@@ -330,7 +360,7 @@ export interface RecordingOptions {
   now?: () => number;
 }
 
-/** Saves the whole chat after every answered exchange. Never blocks or throws into the chat. */
+/** Saves the whole chat after every completed send, answered or not. Never blocks or throws into the chat. */
 export function startMikeRecording(opts: RecordingOptions = {}): () => void {
   const subscribe = opts.onExchange ?? mikeSession.onExchange;
   const store = opts.store ?? mikeRecords;
