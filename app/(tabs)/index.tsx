@@ -15,7 +15,7 @@ import { ProtectionStatusCard }  from '../../src/components/ProtectionStatusCard
 import { LocationCard }          from '../../src/components/LocationCard';
 import { PermissionWarningBanner } from '../../src/components/PermissionWarningBanner';
 import { CommunityAlertBanner } from '../../src/components/CommunityAlertBanner';
-import { onPrefill, takePrefill, toCheckInForm } from '../../src/lib/prefill';
+import { isStampFresh, onPrefill, takePrefillWithStamp, toCheckInForm, type PrefillStamp } from '../../src/lib/prefill';
 import { customAlert } from '../../src/utils/customAlert';
 import { showToast } from '../../src/utils/toast';
 
@@ -51,14 +51,14 @@ export default function HomeScreen() {
 
   // A check-in Mike prepared waits here until the saved check-in has been
   // looked up, so we know whether it would replace a running one.
-  const [pendingCheckIn, setPendingCheckIn] = useState<CheckInPrefill | null>(null);
+  const [pendingCheckIn, setPendingCheckIn] = useState<{ form: CheckInPrefill; stamp: PrefillStamp } | null>(null);
   const [checkInPrefill, setCheckInPrefill] = useState<CheckInPrefill | null>(null);
   const isFocusedRef = useRef(false);
   const [isFocused, setIsFocused] = useState(false);
 
   const takeCheckInPrefill = useCallback(() => {
-    const prefill = takePrefill('checkIn');
-    if (prefill) setPendingCheckIn(toCheckInForm(prefill));
+    const taken = takePrefillWithStamp('checkIn');
+    if (taken) setPendingCheckIn({ form: toCheckInForm(taken.value), stamp: taken.stamp });
   }, []);
 
   useFocusEffect(
@@ -83,13 +83,15 @@ export default function HomeScreen() {
     // Only while Home is on screen: a waiting form never opens over another tab.
     if (!pendingCheckIn || !isRestored || !isFocused) return;
     setPendingCheckIn(null);
+    // A form that waited more than 2 minutes, or across a sign-out, is dropped.
+    if (!isStampFresh(pendingCheckIn.stamp)) return;
     // A form the user already has open is never replaced.
     if (checkInModalVisible) {
       showToast({ title: 'Finish this form first, then ask Mike again.', icon: 'information-circle' });
       return;
     }
     const open = () => {
-      setCheckInPrefill(pendingCheckIn);
+      setCheckInPrefill(pendingCheckIn.form);
       setCheckInModalVisible(true);
     };
     // A saved check-in that could not be read may still exist, so it counts as running.

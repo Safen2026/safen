@@ -22,6 +22,8 @@ type Target = keyof PrefillMap;
 const MAX_AGE_MS = 2 * 60 * 1000;
 
 const store = new Map<Target, { value: unknown; at: number }>();
+/** Goes up on every clear (sign-out), so a form that was waiting from before it can tell. */
+let epoch = 0;
 const listeners = new Map<Target, Set<() => void>>();
 
 export function setPrefill<K extends Target>(target: K, value: PrefillMap[K]): void {
@@ -29,19 +31,39 @@ export function setPrefill<K extends Target>(target: K, value: PrefillMap[K]): v
   listeners.get(target)?.forEach((listener) => listener());
 }
 
-/** Returns the value once, then null. Values older than 2 minutes are dropped. */
-export function takePrefill<K extends Target>(target: K): PrefillMap[K] | null {
+/** When a form was asked for, and which sign-in it belongs to. */
+export interface PrefillStamp {
+  at: number;
+  epoch: number;
+}
+
+export function newStamp(): PrefillStamp {
+  return { at: Date.now(), epoch };
+}
+
+/** False after 2 minutes, after a sign-out, or if the clock moved back. */
+export function isStampFresh(stamp: PrefillStamp): boolean {
+  const age = Date.now() - stamp.at;
+  return stamp.epoch === epoch && age >= 0 && age <= MAX_AGE_MS;
+}
+
+/** Like takePrefill, with the stamp a waiting form needs to expire. */
+export function takePrefillWithStamp<K extends Target>(target: K): { value: PrefillMap[K]; stamp: PrefillStamp } | null {
   const entry = store.get(target);
   store.delete(target);
   if (!entry) return null;
-  const age = Date.now() - entry.at;
-  // A negative age means the clock moved back; that cannot be trusted either.
-  if (age < 0 || age > MAX_AGE_MS) return null;
-  return entry.value as PrefillMap[K];
+  const stamp = { at: entry.at, epoch };
+  return isStampFresh(stamp) ? { value: entry.value as PrefillMap[K], stamp } : null;
+}
+
+/** Returns the value once, then null. Values older than 2 minutes are dropped. */
+export function takePrefill<K extends Target>(target: K): PrefillMap[K] | null {
+  return takePrefillWithStamp(target)?.value ?? null;
 }
 
 export function clearPrefills(): void {
   store.clear();
+  epoch += 1;
 }
 
 /** Lets a screen that is already open hear about a prefill that arrives later. */

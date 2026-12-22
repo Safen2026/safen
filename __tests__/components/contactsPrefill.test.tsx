@@ -183,6 +183,29 @@ describe('contact prefill', () => {
     expect(sheetForm()).toEqual(ADA);
   });
 
+  it('drops a waiting form after 2 minutes', async () => {
+    mockLoading = true;
+    const now = jest.spyOn(Date, 'now');
+    now.mockReturnValue(1_000);
+    setPrefill('contact', ADA);
+    const view = await render(<ContactsScreen />);
+    now.mockReturnValue(1_000 + 3 * 60 * 1000);
+    mockLoading = false;
+    await view.rerender(<ContactsScreen />);
+    expect(screen.queryByTestId('sheet')).toBeNull();
+    now.mockRestore();
+  });
+
+  it('drops a waiting form when the user signs out', async () => {
+    mockLoading = true;
+    setPrefill('contact', ADA);
+    const view = await render(<ContactsScreen />);
+    clearPrefills(); // what the root layout does on SIGNED_OUT
+    mockLoading = false;
+    await view.rerender(<ContactsScreen />);
+    expect(screen.queryByTestId('sheet')).toBeNull();
+  });
+
   it('drops an old prefill instead of opening it later', async () => {
     const now = jest.spyOn(Date, 'now').mockReturnValue(1_000);
     setPrefill('contact', ADA);

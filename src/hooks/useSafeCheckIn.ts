@@ -143,6 +143,17 @@ export function useSafeCheckIn() {
   // The session a new one would replace, readable without re-creating startCheckIn.
   const sessionRef = useRef<CheckInSession | null>(null);
   sessionRef.current = session;
+  // Every write to the saved check-in (start, replace, missed alert, "I'm
+  // safe", cancel) runs through this one queue, one step at a time, in the
+  // order they were asked for. Each step checks whether its session is STILL
+  // current when it runs, not when it was queued: secureStorage also runs its
+  // writes in order, so a check made before queuing can be out of date by then.
+  const writeQueueRef = useRef<Promise<unknown>>(Promise.resolve());
+  const enqueueWrite = useCallback(<T,>(step: () => Promise<T>): Promise<T> => {
+    const run = writeQueueRef.current.catch(() => {}).then(step);
+    writeQueueRef.current = run;
+    return run;
+  }, []);
 
   // ── Restore persisted session on mount ────────────────────────
   useEffect(() => {
@@ -227,7 +238,6 @@ export function useSafeCheckIn() {
   useEffect(() => {
     if (!session || !session.notifyContacts || session.contactsAlerted) return;
 
-    let cancelled = false;
     const contactAlertTime = session.deadlineAt + 5 * 60 * 1000;
     const msUntilContactAlert = contactAlertTime - Date.now();
 
@@ -237,13 +247,18 @@ export function useSafeCheckIn() {
         console.warn('[SafeCheckIn] notifyCheckInMissed failed:', err);
         return false;
       });
-      // Another check-in may have taken over while the alert was in flight.
-      if (!sent || cancelled || sessionRef.current?.startedAt !== session.startedAt) return;
+      // The alert itself has gone out and is never undone. Recording it is
+      // skipped only if another check-in has since become the current one.
+      if (!sent) return;
 
       const marked = { ...session, contactsAlerted: true };
       try {
-        await secureStorage.setItem(STORAGE_KEY, JSON.stringify(marked));
-        if (!cancelled && sessionRef.current?.startedAt === session.startedAt) setSession(marked);
+        await enqueueWrite(async () => {
+          if (sessionRef.current?.startedAt !== session.startedAt) return;
+          await secureStorage.setItem(STORAGE_KEY, JSON.stringify(marked));
+          sessionRef.current = marked;
+          setSession(marked);
+        });
       } catch (err) {
         console.warn('[SafeCheckIn] Failed to persist contactsAlerted:', err);
       }
@@ -251,18 +266,15 @@ export function useSafeCheckIn() {
 
     if (msUntilContactAlert <= 0) {
       void dispatchMissedAlert();
-      return () => { cancelled = true; };
+      return;
     }
 
     const timer = setTimeout(() => {
       void dispatchMissedAlert();
     }, msUntilContactAlert);
 
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [session]);
+    return () => clearTimeout(timer);
+  }, [session, enqueueWrite]);
 
   // ── Start a new session ────────────────────────────────────────
   const startCheckIn = useCallback(async (data: {
@@ -283,45 +295,55 @@ export function useSafeCheckIn() {
     // persist them so every one can be cancelled if the user confirms safe early.
     // If anything fails, drop what this attempt scheduled and leave any
     // running check-in, its storage and its notifications exactly as they were.
+    let previous: CheckInSession | null = null;
     try {
       await scheduleCheckInNotifications(newSession);
-      await secureStorage.setItem(STORAGE_KEY, JSON.stringify(newSession));
+      // One queued step saves the new session and, only once the save has
+      // succeeded, makes it current: nothing else can run in between. If the
+      // save fails the old session stays current and its own writes still run.
+      previous = await enqueueWrite(async () => {
+        const replaced = sessionRef.current;
+        await secureStorage.setItem(STORAGE_KEY, JSON.stringify(newSession));
+        sessionRef.current = newSession;
+        setSession(newSession);
+        setIsExpired(false);
+        setRestoreFailed(false);
+        return replaced;
+      });
     } catch (err) {
       await cancelCheckInNotifications(newSession);
       throw err;
     }
 
-    // The new session becomes current BEFORE the old one's notifications are
-    // cancelled, so nothing still running for the old one can overwrite it.
-    const previous = sessionRef.current;
-    sessionRef.current = newSession;
-    setSession(newSession);
-    setIsExpired(false);
+    // The replaced check-in's notifications must not outlive it.
     if (previous) await cancelCheckInNotifications(previous);
-  }, []);
+  }, [enqueueWrite]);
+
+  // Ends the given check-in. A newer check-in may have replaced it by the time
+  // this step runs; then it is left alone.
+  const endSession = useCallback(async (ending: CheckInSession | null) => {
+    if (ending) await cancelCheckInNotifications(ending);
+    await enqueueWrite(async () => {
+      if (ending) {
+        if (sessionRef.current?.startedAt !== ending.startedAt) return;
+        await secureStorage.removeItem(STORAGE_KEY);
+      }
+      sessionRef.current = null;
+      setSession(null);
+      setIsExpired(false);
+      setRestoreFailed(false);
+    });
+  }, [enqueueWrite]);
 
   // ── Confirm safe — cancel the session & notifications ──────────
   const confirmSafe = useCallback(async () => {
-    if (session) {
-      await cancelCheckInNotifications(session);
-      // A newer check-in may have replaced this one meanwhile; leave it alone.
-      if (sessionRef.current?.startedAt !== session.startedAt) return;
-      await secureStorage.removeItem(STORAGE_KEY);
-    }
-    setSession(null);
-    setIsExpired(false);
-  }, [session]);
+    await endSession(session);
+  }, [session, endSession]);
 
   // ── Cancel without confirming ──────────────────────────────────
   const cancelCheckIn = useCallback(async () => {
-    if (session) {
-      await cancelCheckInNotifications(session);
-      if (sessionRef.current?.startedAt !== session.startedAt) return;
-      await secureStorage.removeItem(STORAGE_KEY);
-    }
-    setSession(null);
-    setIsExpired(false);
-  }, [session]);
+    await endSession(session);
+  }, [session, endSession]);
 
   return useMemo(() => ({
     session,

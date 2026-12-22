@@ -278,6 +278,102 @@ describe('a check-in that fails to start', () => {
   });
 });
 
+describe('a check-in that is still starting', () => {
+  const deferred = () => {
+    let resolve!: () => void;
+    let reject!: (e: Error) => void;
+    const promise = new Promise<void>((res, rej) => { resolve = res; reject = rej; });
+    return { promise, resolve, reject };
+  };
+
+  it('shows the start button as busy and disabled, so it cannot be pressed twice', async () => {
+    const start = deferred();
+    mockStartCheckIn.mockReturnValue(start.promise);
+    setPrefill('checkIn', { destination: 'Lekki', minutes: 30 });
+    await render(<HomeScreen />);
+    await act(() => { void screen.getByLabelText(START).props.onClick({}); });
+    const busy = screen.getByLabelText(START);
+    expect(busy.props.accessibilityState).toEqual(expect.objectContaining({ disabled: true, busy: true }));
+    expect(screen.getByText('Starting...')).toBeTruthy();
+    await act(() => { void screen.getByLabelText(START).props.onClick({}); });
+    expect(mockStartCheckIn).toHaveBeenCalledTimes(1);
+    await act(async () => { start.resolve(); await start.promise; });
+    expect(isOpen()).toBe(false);
+  });
+
+  it('still closes the form when the start succeeds and the running check-in changes under it', async () => {
+    const start = deferred();
+    mockStartCheckIn.mockReturnValue(start.promise);
+    const view = await render(<HomeScreen />);
+    await fireEvent.press(screen.getByLabelText('Open check-in'));
+    await fireEvent.changeText(screen.getByLabelText('Enter destination'), 'Yaba');
+    await act(() => { void screen.getByLabelText(START).props.onClick({}); });
+    mockCheckIn = { isActive: true, isRestored: true }; // the hook has made the new check-in current
+    await view.rerender(<HomeScreen />);
+    await act(async () => { start.resolve(); await start.promise; });
+    expect(isOpen()).toBe(false);
+  });
+
+  it('shows a late failure as a toast, and leaves a form opened meanwhile alone', async () => {
+    const start = deferred();
+    mockStartCheckIn.mockReturnValue(start.promise);
+    setPrefill('checkIn', { destination: 'Lekki', minutes: 30 });
+    await render(<HomeScreen />);
+    await act(() => { void screen.getByLabelText(START).props.onClick({}); });
+    await fireEvent.press(screen.getByLabelText('Close Safe Check-In'));
+    await fireEvent.press(screen.getByLabelText('Open check-in'));
+    await fireEvent.changeText(screen.getByLabelText('Enter destination'), 'Mine');
+
+    await act(async () => { start.reject(new Error('schedule failed')); await start.promise.catch(() => {}); });
+    expect(isOpen()).toBe(true);
+    expect(destination()).toBe('Mine');
+    expect(screen.queryByText(NOT_STARTED)).toBeNull();
+    expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ title: NOT_STARTED }));
+    // The new form is not stuck busy either.
+    expect(screen.getByLabelText(START).props.accessibilityState).toEqual(expect.objectContaining({ disabled: false, busy: false }));
+  });
+
+  it('never closes a form opened meanwhile when the late start succeeds', async () => {
+    const start = deferred();
+    mockStartCheckIn.mockReturnValue(start.promise);
+    setPrefill('checkIn', { destination: 'Lekki', minutes: 30 });
+    await render(<HomeScreen />);
+    await act(() => { void screen.getByLabelText(START).props.onClick({}); });
+    await fireEvent.press(screen.getByLabelText('Close Safe Check-In'));
+    await fireEvent.press(screen.getByLabelText('Open check-in'));
+    await fireEvent.changeText(screen.getByLabelText('Enter destination'), 'Mine');
+    await act(async () => { start.resolve(); await start.promise; });
+    expect(isOpen()).toBe(true);
+    expect(destination()).toBe('Mine');
+    expect(screen.getByLabelText(START).props.accessibilityState).toEqual(expect.objectContaining({ busy: false }));
+  });
+});
+
+describe('a check-in form that is waiting', () => {
+  it('is dropped after 2 minutes', async () => {
+    mockCheckIn = { isActive: false, isRestored: false };
+    const now = jest.spyOn(Date, 'now');
+    now.mockReturnValue(1_000);
+    setPrefill('checkIn', { destination: 'Lekki', minutes: 30 });
+    const view = await render(<HomeScreen />);
+    now.mockReturnValue(1_000 + 3 * 60 * 1000);
+    mockCheckIn = { isActive: false, isRestored: true };
+    await view.rerender(<HomeScreen />);
+    expect(isOpen()).toBe(false);
+    now.mockRestore();
+  });
+
+  it('is dropped when the user signs out', async () => {
+    mockCheckIn = { isActive: false, isRestored: false };
+    setPrefill('checkIn', { destination: 'Lekki', minutes: 30 });
+    const view = await render(<HomeScreen />);
+    clearPrefills(); // what the root layout does on SIGNED_OUT
+    mockCheckIn = { isActive: false, isRestored: true };
+    await view.rerender(<HomeScreen />);
+    expect(isOpen()).toBe(false);
+  });
+});
+
 describe('opening the check-in form normally', () => {
   it('shows an empty form, the Start Check-In button and no notice', async () => {
     await render(<HomeScreen />);

@@ -1,5 +1,8 @@
 import {
   clearPrefills,
+  isStampFresh,
+  newStamp,
+  takePrefillWithStamp,
   onPrefill,
   setPrefill,
   takePrefill,
@@ -88,6 +91,33 @@ describe('prefill store', () => {
     takePrefill('contact');
     expect(log).not.toHaveBeenCalled();
     expect(warn).not.toHaveBeenCalled();
+  });
+});
+
+describe('stamps for forms that wait', () => {
+  it('a taken value carries the time it was set, so a waiting form expires 2 minutes after that', () => {
+    const now = jest.spyOn(Date, 'now').mockReturnValue(1_000_000);
+    setPrefill('contact', CONTACT);
+    now.mockReturnValue(1_000_000 + 90_000);
+    const taken = takePrefillWithStamp('contact')!;
+    expect(taken.value).toEqual(CONTACT);
+    expect(isStampFresh(taken.stamp)).toBe(true);
+    now.mockReturnValue(1_000_000 + 2 * 60 * 1000 + 1);
+    expect(isStampFresh(taken.stamp)).toBe(false);
+  });
+
+  it('a stamp from before a clear (sign-out) is no longer fresh', () => {
+    const stamp = newStamp();
+    expect(isStampFresh(stamp)).toBe(true);
+    clearPrefills();
+    expect(isStampFresh(stamp)).toBe(false);
+  });
+
+  it('a stamp from the future (clock moved back) is not fresh', () => {
+    const now = jest.spyOn(Date, 'now').mockReturnValue(1_000_000);
+    const stamp = newStamp();
+    now.mockReturnValue(1_000_000 - 1);
+    expect(isStampFresh(stamp)).toBe(false);
   });
 });
 

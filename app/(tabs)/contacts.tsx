@@ -17,7 +17,7 @@ import { ActiveTripShareCard } from '../../src/components/ActiveTripShareCard';
 import { ContactDetailsModal, Contact } from '../../src/components/ContactDetailsModal';
 import { useContacts } from '../../src/hooks/useContacts';
 import { isValidPhone } from '../../src/utils/contactUtils';
-import { onPrefill, takePrefill, toContactForm } from '../../src/lib/prefill';
+import { isStampFresh, newStamp, onPrefill, takePrefillWithStamp, toContactForm, type PrefillStamp } from '../../src/lib/prefill';
 import { ContactCard } from '../../src/components/contacts/ContactCard';
 import { ContactListEmptyState } from '../../src/components/contacts/ContactListEmptyState';
 import { AddEditContactSheet, FormData, EMPTY_FORM } from '../../src/components/contacts/AddEditContactSheet';
@@ -86,15 +86,15 @@ export default function ContactsScreen() {
   // the first finished fetch (even a failed one), or after a few seconds so an
   // offline user is not stuck. `loading` alone is not enough, because it turns
   // false after an EMPTY cache read, before the network has answered.
-  const [pendingAdd, setPendingAdd] = useState<FormData | null>(null);
+  const [pendingAdd, setPendingAdd] = useState<{ form: FormData; fromMike: boolean; stamp: PrefillStamp } | null>(null);
   const [firstFetchDone, setFirstFetchDone] = useState(false);
   const [waitedLongEnough, setWaitedLongEnough] = useState(false);
   const isFocusedRef = useRef(false);
   const [isFocused, setIsFocused] = useState(false);
 
   const takeContactPrefill = useCallback(() => {
-    const prefill = takePrefill('contact');
-    if (prefill) setPendingAdd(toContactForm(prefill));
+    const taken = takePrefillWithStamp('contact');
+    if (taken) setPendingAdd({ form: toContactForm(taken.value), fromMike: true, stamp: taken.stamp });
   }, []);
 
   useFocusEffect(
@@ -105,7 +105,7 @@ export default function ContactsScreen() {
         .catch(() => {})
         .finally(() => setFirstFetchDone(true));
       if (openAdd === 'true') {
-        setPendingAdd(EMPTY_FORM);
+        setPendingAdd({ form: EMPTY_FORM, fromMike: false, stamp: newStamp() });
         router.setParams({ openAdd: undefined });
       }
       takeContactPrefill();
@@ -146,12 +146,17 @@ export default function ContactsScreen() {
     // Only while this tab is on screen: a waiting form never opens over another tab.
     if (!pendingAdd || !countKnown || !isFocused) return;
     setPendingAdd(null);
+    // A form that waited more than 2 minutes, or across a sign-out, is dropped.
+    if (!isStampFresh(pendingAdd.stamp)) return;
     // A form the user already has open is never replaced.
     if (sheetVisible) {
-      showToast({ title: 'Finish this form first, then ask Mike again.', icon: 'information-circle' });
+      showToast({
+        title: pendingAdd.fromMike ? 'Finish this form first, then ask Mike again.' : 'Finish this form first.',
+        icon: 'information-circle',
+      });
       return;
     }
-    openAddWith(pendingAdd);
+    openAddWith(pendingAdd.form);
   }, [pendingAdd, countKnown, isFocused, sheetVisible, openAddWith]);
 
   const openEditSheet = useCallback((contact: Contact) => {
@@ -167,18 +172,23 @@ export default function ContactsScreen() {
     return null;
   }, []);
 
-  const handleNotOnAppConfirm = useCallback((form: FormData) => {
+  const handleNotOnAppConfirm = useCallback((form: FormData, editing: Contact | null) => {
     customAlert(
       'Not on Safen',
       `This number isn't registered on Safen yet. You can still save them — they'll be automatically verified once they join the app. Save anyway?`,
       [
         { text: 'Cancel', style: 'cancel' },
-        { text: 'Save Anyway', onPress: () => persistContactRef.current(form, false, null) },
+        { text: 'Save Anyway', onPress: () => persistContactRef.current(form, false, null, editing) },
       ]
     );
   }, []);
 
-  const persistContact = async (form: FormData, isOnApp: boolean, contactUserId: string | null) => {
+  const persistContact = async (form: FormData, isOnApp: boolean, contactUserId: string | null, editingContact: Contact | null) => {
+    // A row from the cache is only a placeholder until the real list arrives.
+    if (editingContact && /^cached_\d+$/.test(editingContact.id)) {
+      showToast({ title: 'Contacts are still loading. Try again in a moment.', icon: 'information-circle' });
+      return;
+    }
     setSaving(true);
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) { setSaving(false); return; }
@@ -282,13 +292,13 @@ export default function ContactsScreen() {
   const persistContactRef = useRef(persistContact);
   persistContactRef.current = persistContact;
 
-  const handleSaveContact = useCallback(async (form: FormData, resolvedStatus: 'on_app' | 'not_on_app', contactUserId: string | null) => {
+  const handleSaveContact = useCallback(async (form: FormData, resolvedStatus: 'on_app' | 'not_on_app', contactUserId: string | null, editing: Contact | null) => {
     const errorMsg = validateForm(form);
     if (errorMsg) {
       customAlert('Missing Info', errorMsg);
       return;
     }
-    await persistContactRef.current(form, resolvedStatus === 'on_app', contactUserId);
+    await persistContactRef.current(form, resolvedStatus === 'on_app', contactUserId, editing);
   }, [validateForm]);
 
   const handleDeleteConfirm = useCallback(async () => {

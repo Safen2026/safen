@@ -16,6 +16,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../context/ThemeContext';
 import type { ThemeColors } from '../constants/Theme';
 import { toCheckInForm, DEFAULT_CHECK_IN_MINUTES } from '../lib/prefill';
+import { showToast } from '../utils/toast';
 import { formatDurationVerbose, formatArrivalDeadline } from '../utils/dateUtils';
 
 // Import newly created subcomponents
@@ -52,6 +53,17 @@ export const SafeCheckInModal = ({
   const [tempDate, setTempDate] = useState<Date>(new Date());
   const [startError, setStartError] = useState<string | null>(null);
   const startingRef = React.useRef(false);
+  const [isStarting, setIsStarting] = useState(false);
+  // Changes whenever the form opens or closes, so a start that finishes late can tell.
+  const formTokenRef = React.useRef(0);
+
+  // Opening or closing the form (and nothing else) ends any start still in flight.
+  // Not tied to initialSession: a successful start changes it while the form is still open.
+  useEffect(() => {
+    formTokenRef.current += 1;
+    startingRef.current = false;
+    setIsStarting(false);
+  }, [visible]);
 
   useEffect(() => {
     if (visible) {
@@ -104,22 +116,28 @@ export const SafeCheckInModal = ({
   const handleStart = useCallback(async () => {
     if (!isFormValid || startingRef.current) return;
     startingRef.current = true;
+    setIsStarting(true);
     setStartError(null);
-    try {
-      const failure = await onStartCheckIn?.({
-        destination: destination.trim(),
-        durationMinutes: effectiveMinutes,
-        notifyContacts: true,
-      });
-      if (typeof failure === 'string') {
-        // Keep the form open with its values so the user can try again.
-        setStartError(failure);
-        return;
-      }
-      onClose();
-    } finally {
-      startingRef.current = false;
+    const token = formTokenRef.current;
+    const failure = await onStartCheckIn?.({
+      destination: destination.trim(),
+      durationMinutes: effectiveMinutes,
+      notifyContacts: true,
+    });
+    if (token !== formTokenRef.current) {
+      // The form was closed (and maybe another opened) while this was running:
+      // leave whatever is on screen alone, but never hide a failure.
+      if (typeof failure === 'string') showToast({ title: failure, icon: 'alert-circle' });
+      return;
     }
+    startingRef.current = false;
+    setIsStarting(false);
+    if (typeof failure === 'string') {
+      // Keep the form open with its values so the user can try again.
+      setStartError(failure);
+      return;
+    }
+    onClose();
   }, [isFormValid, destination, effectiveMinutes, onStartCheckIn, onClose]);
 
   const adjustCustom = useCallback((delta: number) => {
@@ -291,9 +309,10 @@ export const SafeCheckInModal = ({
               ]}
               onPress={handleStart}
               activeOpacity={isFormValid ? 0.88 : 1}
-              disabled={!isFormValid}
+              disabled={!isFormValid || isStarting}
               accessibilityRole="button"
               accessibilityLabel={isUpdate ? 'Update Timer' : 'Start Check-In'}
+              accessibilityState={{ disabled: !isFormValid || isStarting, busy: isStarting }}
             >
               <Ionicons
                 name="shield-checkmark-outline"
@@ -303,7 +322,7 @@ export const SafeCheckInModal = ({
                 aria-hidden={true}
               />
               <Text style={[styles.primaryBtnText, { color: '#fff' }]}>
-                {isUpdate ? 'Update Timer' : 'Start Check-In'}
+                {isStarting ? 'Starting...' : isUpdate ? 'Update Timer' : 'Start Check-In'}
               </Text>
             </TouchableOpacity>
             <Text style={[styles.captionText, { color: colors.text.secondary }]}>

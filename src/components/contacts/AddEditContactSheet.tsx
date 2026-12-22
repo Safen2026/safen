@@ -25,8 +25,9 @@ interface AddEditContactSheetProps {
   colors: ThemeColors;
   saving: boolean;
   onClose: () => void;
-  onSave: (form: FormData, resolvedStatus: 'on_app' | 'not_on_app', contactUserId: string | null) => Promise<void>;
-  onNotOnAppConfirm: (form: FormData) => void;
+  /** `editing` is the contact that was open when Save was pressed (null for a new one). */
+  onSave: (form: FormData, resolvedStatus: 'on_app' | 'not_on_app', contactUserId: string | null, editing: Contact | null) => Promise<void>;
+  onNotOnAppConfirm: (form: FormData, editing: Contact | null) => void;
   validateForm: (form: FormData) => string | null;
 }
 
@@ -92,6 +93,9 @@ export const AddEditContactSheet = React.memo(function AddEditContactSheet({
   }, [form.phone, visible, editingContact, checkPhoneOnApp]);
 
   const handlePressSave = async () => {
+    // The phone lookup below can take a while; the user may open another contact
+    // meanwhile, so the contact this save belongs to is fixed right now.
+    const editing = editingContact;
     const errorMsg = validateForm(form);
     if (errorMsg) {
       // Just call onSave with dummy values, parent will validate and show the error anyway.
@@ -109,12 +113,12 @@ export const AddEditContactSheet = React.memo(function AddEditContactSheet({
 
     if (resolvedStatus === 'idle') {
       // It means the phone was invalid. The parent validation will show the alert.
-      await onSave(form, 'not_on_app', null);
+      await onSave(form, 'not_on_app', null, editing);
       return;
     }
 
     if (resolvedStatus === 'not_on_app') {
-      onNotOnAppConfirm(form);
+      onNotOnAppConfirm(form, editing);
       return;
     }
 
@@ -123,7 +127,7 @@ export const AddEditContactSheet = React.memo(function AddEditContactSheet({
       contactUserId = matchedUserIdRef.current ?? (await lookupPhoneUserId(form.phone));
     }
 
-    await onSave(form, resolvedStatus, contactUserId);
+    await onSave(form, resolvedStatus, contactUserId, editing);
   };
 
   const phoneStatusColor = phoneStatus === 'on_app'

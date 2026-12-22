@@ -24,8 +24,12 @@ let mockFetchGate: Promise<void> | null;
 let mockFetchFails: boolean;
 let mockStore: Map<string, string>;
 let mockParams: { openAdd?: string };
+let mockRpcGate: Promise<void> | null;
+const mockCardTaps: Record<string, () => void> = {};
+const mockEditTap: { current: (() => void) | null } = { current: null };
 const mockInsert = jest.fn();
 const mockUpdate = jest.fn();
+const mockUpdateWhere = jest.fn();
 const mockRouter = { setParams: () => { mockParams = {}; }, push: jest.fn() };
 
 jest.mock('expo-router', () => ({
@@ -38,7 +42,7 @@ jest.mock('../../src/lib/supabase', () => {
   const builder = (table: string) => {
     const q = { filters: {} as Record<string, unknown>, head: false, op: 'select' };
     const run = async () => {
-      if (q.op === 'update') return { error: null };
+      if (q.op === 'update') { mockUpdateWhere(q.filters); return { error: null }; }
       if (q.head) return { count: mockServerRows.length, error: null };
       if (mockFetchGate) await mockFetchGate;
       if (mockFetchFails) throw new Error('offline');
@@ -66,7 +70,10 @@ jest.mock('../../src/lib/supabase', () => {
   return {
     supabase: {
       from: builder,
-      rpc: async () => ({ data: [], error: null }),
+      rpc: async () => {
+        if (mockRpcGate) await mockRpcGate;
+        return { data: [], error: null };
+      },
       channel: () => ({ on: function on() { return this; }, subscribe: () => ({}) }),
       removeChannel: jest.fn(),
       auth: {
@@ -91,18 +98,23 @@ jest.mock('../../src/hooks/useShareLiveTrip', () => ({
   }),
 }));
 jest.mock('../../src/components/contacts/ContactCard', () => {
-  const { TouchableOpacity } = jest.requireActual('react-native');
+  const { Text } = jest.requireActual('react-native');
   return {
-    ContactCard: ({ item, onPress }: { item: { id: string; name: string }; onPress: (c: unknown) => void }) => (
-      <TouchableOpacity accessibilityLabel={`Open ${item.name}`} onPress={() => onPress(item)} />
-    ),
+    ContactCard: ({ item, onPress }: { item: { id: string; name: string }; onPress: (c: unknown) => void }) => {
+      // Registered so a test can tap a card even while the sheet's Modal is open over it.
+      mockCardTaps[item.name] = () => onPress(item);
+      return <Text accessibilityLabel={`Open ${item.name}`} onPress={() => onPress(item)} />;
+    },
   };
 });
 jest.mock('../../src/components/ContactDetailsModal', () => {
-  const { TouchableOpacity } = jest.requireActual('react-native');
+  const { Text } = jest.requireActual('react-native');
   return {
     ContactDetailsModal: ({ contact, onEdit }: { contact: unknown; onEdit: () => void }) =>
-      contact ? <TouchableOpacity accessibilityLabel="Edit contact" onPress={onEdit} /> : null,
+      {
+        mockEditTap.current = contact ? onEdit : null;
+        return contact ? <Text accessibilityLabel="Edit contact" onPress={onEdit} /> : null;
+      },
   };
 });
 jest.mock('../../src/components/contacts/ContactListEmptyState', () => ({ ContactListEmptyState: () => null }));
@@ -134,6 +146,7 @@ beforeEach(() => {
   mockFetchFails = false;
   mockStore = new Map();
   mockParams = {};
+  mockRpcGate = null;
 });
 
 describe('the contact limit while contacts are still loading', () => {
@@ -202,6 +215,20 @@ describe('the contact limit while contacts are still loading', () => {
   });
 });
 
+describe('a form that was asked for by the openAdd route', () => {
+  it('says only "Finish this form first." when it is dropped because a form is open', async () => {
+    mockServerRows = [row(0)];
+    const view = await render(<ContactsScreen />);
+    await settle();
+    await fireEvent.press(screen.getByLabelText('Add Contact'));
+    mockParams = { openAdd: 'true' };
+    await view.rerender(<ContactsScreen />);
+    await settle();
+    expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Finish this form first.' }));
+    expect(showToast).not.toHaveBeenCalledWith(expect.objectContaining({ title: expect.stringContaining('Mike') }));
+  });
+});
+
 describe('saving a contact', () => {
   const typeAndAdd = async () => {
     await fireEvent.changeText(screen.getByLabelText('Full Name Input'), 'Ada Okafor');
@@ -255,6 +282,49 @@ describe('saving a contact', () => {
     expect(limitShown()).toBe(false);
     expect(mockInsert).not.toHaveBeenCalled();
     void typeAndAdd;
+  });
+});
+
+describe('saving an edit', () => {
+  const unlinked = (i: number): Row => ({ ...row(i), contact_user_id: null });
+  const openEditFor = async (name: string) => {
+    // The add/edit sheet may already be open (a Modal hides what is behind it from queries).
+    const hidden = { includeHiddenElements: true };
+    await act(async () => mockCardTaps[name]());
+    await act(async () => mockEditTap.current!());
+  };
+
+  it('saves to the contact that was open when Save was pressed, even if another is opened during the phone lookup', async () => {
+    mockServerRows = [unlinked(0), unlinked(1)];
+    await render(<ContactsScreen />);
+    await waitFor(() => expect(screen.getByLabelText('Open Contact 0')).toBeTruthy());
+    let release!: () => void;
+    mockRpcGate = new Promise<void>((res) => { release = res; });
+
+    await openEditFor('Contact 0');
+    // Pressed without waiting for it: the save is held by the phone lookup.
+    await act(() => { void screen.getByLabelText('Save Changes').props.onClick({}); });
+    await settle();
+    await openEditFor('Contact 1'); // the user moves on while the lookup is still running
+    await act(async () => { release(); await new Promise((r) => setTimeout(r, 30)); });
+
+    expect(mockUpdate).toHaveBeenCalledTimes(1);
+    expect(mockUpdate.mock.calls[0][1]).toEqual(expect.objectContaining({ name: 'Contact 0', phone: '08010000000' }));
+    expect(mockUpdateWhere).toHaveBeenCalledWith(expect.objectContaining({ id: 'c0' }));
+  });
+
+  it('does not save an edit to a cached placeholder row, says contacts are still loading and keeps the sheet open', async () => {
+    cacheOf([row(0)]);
+    mockFetchGate = new Promise<void>(() => {});
+    await render(<ContactsScreen />);
+    await waitFor(() => expect(screen.getByLabelText('Open Contact 0')).toBeTruthy());
+    await openEditFor('Contact 0');
+    await fireEvent.press(screen.getByLabelText('Save Changes'));
+    await settle();
+    expect(mockUpdate).not.toHaveBeenCalled();
+    expect(mockInsert).not.toHaveBeenCalled();
+    expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Contacts are still loading. Try again in a moment.' }));
+    expect(sheetOpen()).toBe(true);
   });
 });
 
