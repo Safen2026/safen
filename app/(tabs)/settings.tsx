@@ -1,4 +1,5 @@
 import * as Updates from 'expo-updates';
+import Constants from 'expo-constants';
 import { customAlert } from '../../src/utils/customAlert';
 import React, { useContext, useState, useEffect } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, Modal, Switch, ScrollView, Image, Share, Linking } from 'react-native';
@@ -458,7 +459,7 @@ export default function SettingsScreen() {
           </View>
         </View>
 
-        <Text style={styles.versionText}>SAFEN v1.0.0{Updates.updateId ? ' (' + Updates.updateId.slice(0, 7) + ')' : ''}</Text>
+        <Text style={styles.versionText}>SAFEN v{Constants.expoConfig?.version}{Updates.updateId ? ' (' + Updates.updateId.slice(0, 7) + ')' : ''}</Text>
       </ScrollView>
 
       {/* Delete Account Modal */}

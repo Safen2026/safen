@@ -63,7 +63,8 @@
     "lint": "expo lint",
     "test": "jest --passWithNoTests",
     "test:watch": "jest --watch",
-    "test:coverage": "jest --coverage"
+    "test:coverage": "jest --coverage",
+    "check:mike-release": "node scripts/check-mike-release.js"
   },
   "private": true
 }

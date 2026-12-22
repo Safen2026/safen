@@ -3,7 +3,7 @@
     "name": "Safen",
     "slug": "safen",
     "scheme": "safen",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "runtimeVersion": {
       "policy": "appVersion"
     },
