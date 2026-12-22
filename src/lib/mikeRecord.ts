@@ -416,7 +416,9 @@ const lagos = new Intl.DateTimeFormat('en-GB', {
   minute: '2-digit',
   hour12: false,
 });
-const when = (t: number) => `${lagos.format(new Date(t))} (Lagos time)`;
+/** A time as shown to the user and in exports, always in Lagos time. */
+export const formatLagosTime = (t: number) => `${lagos.format(new Date(t))} (Lagos time)`;
+const when = formatLagosTime;
 
 export function formatExport(r: MikeRecord): string {
   const lines = [

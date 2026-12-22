@@ -16,29 +16,22 @@ import { useTheme } from '../src/context/ThemeContext';
 import type { ThemeColors } from '../src/constants/Theme';
 import { useSession } from '../src/context/SessionContext';
 import { ASSISTANT_NAME } from '../src/constants/mike';
-import { formatExport, mikeRecords, type MikeRecord } from '../src/lib/mikeRecord';
+import { formatExport, formatLagosTime, mikeRecords, type MikeRecord } from '../src/lib/mikeRecord';
 import { mikeSession } from '../src/lib/mikeSession';
-import { customAlert } from '../src/utils/customAlert';
+import { useHaptics } from '../src/context/HapticsContext';
+import { customAlert, customAlertRef } from '../src/utils/customAlert';
+import { showToast } from '../src/utils/toast';
 
 type Status = 'checking' | 'locked' | 'no_lock' | 'open';
 
 const EXPORT_WARNING = "The exported copy isn't protected. Anyone who has it can read it.";
-
-const lagos = new Intl.DateTimeFormat('en-GB', {
-  timeZone: 'Africa/Lagos',
-  day: '2-digit',
-  month: 'short',
-  year: 'numeric',
-  hour: '2-digit',
-  minute: '2-digit',
-  hour12: false,
-});
 
 export default function MikeRecordsScreen() {
   const { colors } = useTheme();
   const styles = React.useMemo(() => getStyles(colors), [colors]);
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  const { triggerHaptic } = useHaptics();
   const userId = useSession()?.user?.id ?? null;
 
   const [status, setStatus] = useState<Status>('checking');
@@ -49,6 +42,8 @@ export default function MikeRecordsScreen() {
   // Each unlock attempt and each lock gets a new number; a result from an older one is dropped.
   const attempt = useRef(0);
   const authenticating = useRef(false);
+  // Set only when the app really left the foreground; only then does coming back prompt again.
+  const leftApp = useRef(false);
   const statusRef = useRef<Status>('checking');
   const setBoth = useCallback((s: Status) => {
     statusRef.current = s;
@@ -64,12 +59,14 @@ export default function MikeRecordsScreen() {
   const lock = useCallback(() => {
     attempt.current += 1;
     clearContents();
+    customAlertRef.current?.hide(); // a dialog still open may hold a decrypted chat
     setBoth('locked');
   }, [clearContents, setBoth]);
 
   const unlock = useCallback(async () => {
     if (!userId || authenticating.current) return;
     const mine = ++attempt.current;
+    leftApp.current = false;
     authenticating.current = true;
     clearContents();
     setBoth('checking');
@@ -104,12 +101,15 @@ export default function MikeRecordsScreen() {
   useEffect(() => {
     void unlock();
     const sub = AppState.addEventListener('change', (next) => {
+      // The system's own prompt can pause the app (iOS inactive, Android 10 and older background)
+      // while it is open; that is not leaving the app.
+      if (authenticating.current) return;
       if (next !== 'active') {
-        // The system's own prompt can briefly make the app inactive; only a real exit locks.
-        if (next === 'inactive' && authenticating.current) return;
-        authenticating.current = false;
+        // 'inactive' (app switcher, a pulled-down shade) hides the chats but only 'background'
+        // prompts again on return, so a cancelled prompt cannot loop.
+        if (next === 'background') leftApp.current = true;
         lock();
-      } else if (statusRef.current !== 'open' && !authenticating.current) {
+      } else if (leftApp.current) {
         void unlock();
       }
     });
@@ -130,10 +130,12 @@ export default function MikeRecordsScreen() {
           text: 'Delete all',
           style: 'destructive',
           onPress: async () => {
+            triggerHaptic();
             try {
               mikeSession.close(); // otherwise an open chat would save a new copy right after
               await mikeRecords.removeAll(userId);
               clearContents();
+              showToast({ title: 'All saved chats deleted' });
             } catch {
               customAlert('Error', "Couldn't delete the records. Please try again.");
             }
@@ -141,7 +143,7 @@ export default function MikeRecordsScreen() {
         },
       ],
     );
-  }, [userId, clearContents]);
+  }, [userId, clearContents, triggerHaptic]);
 
   const confirmDeleteOne = useCallback(
     (id: string) => {
@@ -152,6 +154,7 @@ export default function MikeRecordsScreen() {
           text: 'Delete',
           style: 'destructive',
           onPress: async () => {
+            triggerHaptic();
             try {
               await mikeRecords.remove(userId, id);
               setRecords((rs) => rs.filter((r) => r.id !== id));
@@ -163,7 +166,7 @@ export default function MikeRecordsScreen() {
         },
       ]);
     },
-    [userId],
+    [userId, triggerHaptic],
   );
 
   const toggleKeep = useCallback(
@@ -180,11 +183,14 @@ export default function MikeRecordsScreen() {
   );
 
   const confirmExport = useCallback((r: MikeRecord) => {
+    const opened = attempt.current;
     customAlert('Export this chat?', EXPORT_WARNING, [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Export',
         onPress: async () => {
+          // Locked or left since the dialog opened: share nothing.
+          if (opened !== attempt.current || statusRef.current !== 'open') return;
           try {
             await Share.share({ message: formatExport(r) });
           } catch {
@@ -249,14 +255,14 @@ export default function MikeRecordsScreen() {
         {status === 'open' &&
           records.map((r) => (
             <View key={r.id} style={styles.card}>
-              <Text style={styles.cardTitle}>{lagos.format(new Date(r.startedAt))} (Lagos time)</Text>
+              <Text style={styles.cardTitle}>{formatLagosTime(r.startedAt)}</Text>
               <Text style={styles.cardSub}>{`${r.items.length} ${r.items.length === 1 ? 'message' : 'messages'}`}</Text>
               <View style={styles.keepRow}>
                 <Text style={styles.keepLabel}>Keep</Text>
                 <Switch
                   value={r.kept}
                   onValueChange={(v) => void toggleKeep(r.id, v)}
-                  trackColor={{ true: '#00875A' }}
+                  trackColor={{ true: colors.icon.activeTab }}
                   accessibilityLabel="Keep this chat"
                 />
               </View>
@@ -283,7 +289,7 @@ export default function MikeRecordsScreen() {
             </View>
           ))}
 
-        {(status === 'no_lock' || (status === 'open' && !nothingSaved)) && (
+        {(status === 'no_lock' || status === 'locked' || (status === 'open' && !nothingSaved)) && (
           <TouchableOpacity style={styles.deleteAll} onPress={confirmDeleteAll} accessibilityRole="button" accessibilityLabel="Delete all">
             <Text style={styles.dangerText}>Delete all</Text>
           </TouchableOpacity>
@@ -312,8 +318,8 @@ const getStyles = (colors: ThemeColors) =>
     spinner: { marginTop: 24 },
     center: { alignItems: 'center', gap: 16, paddingVertical: 24 },
     message: { fontSize: 15, color: colors.text.primary, textAlign: 'center' },
-    primaryBtn: { minHeight: 44, paddingHorizontal: 24, borderRadius: 12, backgroundColor: '#00875A', alignItems: 'center', justifyContent: 'center' },
-    primaryText: { color: '#fff', fontSize: 16, fontWeight: '600' },
+    primaryBtn: { minHeight: 44, paddingHorizontal: 24, borderRadius: 12, backgroundColor: colors.icon.activeTab, alignItems: 'center', justifyContent: 'center' },
+    primaryText: { color: colors.text.inverse, fontSize: 16, fontWeight: '600' },
     card: { backgroundColor: colors.white, borderRadius: 16, padding: 16, gap: 8, borderWidth: 1, borderColor: colors.border },
     cardTitle: { fontSize: 15, fontWeight: '600', color: colors.text.primary },
     cardSub: { fontSize: 13, color: colors.text.secondary },
@@ -324,6 +330,6 @@ const getStyles = (colors: ThemeColors) =>
     actionBtn: { minHeight: 44, minWidth: 44, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center' },
     actionText: { fontSize: 15, fontWeight: '600', color: colors.text.primary },
     dangerBtn: { minHeight: 44, justifyContent: 'center' },
-    dangerText: { fontSize: 15, fontWeight: '600', color: '#EF4444' },
+    dangerText: { fontSize: 15, fontWeight: '600', color: colors.status.alertText },
     deleteAll: { minHeight: 44, alignItems: 'center', justifyContent: 'center', marginTop: 8 },
   });

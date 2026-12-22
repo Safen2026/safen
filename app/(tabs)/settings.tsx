@@ -149,12 +149,17 @@ export default function SettingsScreen() {
     // The account is gone: close any open chat first so it cannot save a new copy, then wipe
     // the private records and the chat consent on this phone.
     const userId = session?.user?.id;
+    let wiped = false;
     if (userId) {
       mikeSession.close();
-      try {
-        await mikeRecords.removeAll(userId);
-      } catch {
-        // the records stay encrypted on this phone; the account deletion still goes through
+      // The account is already gone, so a failure never stops sign-out; try twice, then tell the user.
+      for (let tries = 0; tries < 2 && !wiped; tries++) {
+        try {
+          await mikeRecords.removeAll(userId);
+          wiped = true;
+        } catch {
+          // retried once below
+        }
       }
       await AsyncStorage.removeItem(consentKey(userId)).catch(() => undefined);
     }
@@ -163,6 +168,12 @@ export default function SettingsScreen() {
     setDeleting(false);
     setDeleteModalVisible(false);
     router.replace('/auth');
+    if (userId && !wiped) {
+      customAlert(
+        'Private chats still on this phone',
+        "Your account was deleted, but some private Mike chats couldn't be removed from this phone. Uninstalling SAFEN removes them.",
+      );
+    }
   }, [triggerHaptic, session?.user?.id]);
 
   const openLink = React.useCallback(async (url: string) => {

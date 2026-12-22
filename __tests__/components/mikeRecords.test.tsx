@@ -15,6 +15,7 @@ import { mikeRecords, formatExport, type MikeRecord } from '../../src/lib/mikeRe
 import { mikeSession } from '../../src/lib/mikeSession';
 import { supabase } from '../../src/lib/supabase';
 import { customAlert } from '../../src/utils/customAlert';
+import { showToast } from '../../src/utils/toast';
 import { ASSISTANT_NAME } from '../../src/constants/mike';
 
 jest.setTimeout(30000);
@@ -37,7 +38,12 @@ jest.mock('../../src/lib/supabase', () => ({
 }));
 jest.mock('../../src/lib/firebase', () => ({ firebaseAuth: null }));
 jest.mock('@react-native-firebase/auth', () => ({ signOut: jest.fn() }));
-jest.mock('../../src/utils/customAlert', () => ({ customAlert: jest.fn() }));
+const mockHide = jest.fn();
+jest.mock('../../src/utils/customAlert', () => ({
+  customAlert: jest.fn(),
+  customAlertRef: { current: { show: jest.fn(), hide: (...a: unknown[]) => mockHide(...a) } },
+}));
+jest.mock('../../src/utils/toast', () => ({ showToast: jest.fn() }));
 jest.mock('../../src/lib/mikeRecord', () => ({
   ...jest.requireActual('../../src/lib/mikeRecord'),
   mikeRecords: { list: jest.fn(), setKept: jest.fn(), remove: jest.fn(), removeAll: jest.fn() },
@@ -87,6 +93,7 @@ beforeEach(async () => {
   mikeSession.close();
   await AsyncStorage.clear();
   level.mockResolvedValue(LocalAuthentication.SecurityLevel.SECRET);
+  auth.mockReset();
   auth.mockResolvedValue({ success: true });
   list.mockResolvedValue({ records: [rec()], unreadable: [] });
   removeAll.mockResolvedValue(undefined);
@@ -218,6 +225,62 @@ describe('Mike records screen', () => {
     expect(close.mock.invocationCallOrder[0]).toBeLessThan(removeAll.mock.invocationCallOrder[0]);
   });
 
+  it('ignores background events while the prompt is open, so a correct passcode still opens it', async () => {
+    let resolve!: (v: { success: boolean }) => void;
+    auth.mockReturnValueOnce(new Promise((r) => { resolve = r; }));
+    await renderRecords();
+    await act(async () => appStateHandler!('background')); // Android 10 and older pause the app for the passcode screen
+    await act(async () => appStateHandler!('active'));
+    await act(async () => resolve({ success: true }));
+    expect(await screen.findByLabelText('View chat')).toBeTruthy();
+    expect(auth).toHaveBeenCalledTimes(1);
+  });
+
+  it('hides an open export dialog when the screen locks, and a late press shares nothing', async () => {
+    const share = jest.spyOn(Share, 'share').mockResolvedValue({ action: 'sharedAction' });
+    await renderRecords();
+    await fireEvent.press(await screen.findByLabelText('Export chat'));
+    auth.mockReturnValueOnce(new Promise(() => {}));
+    await act(async () => appStateHandler!('background'));
+    expect(mockHide).toHaveBeenCalled();
+    await pressAlert('Export');
+    expect(share).not.toHaveBeenCalled();
+  });
+
+  it('does not prompt again after a cancel when the app comes back to the foreground', async () => {
+    auth.mockResolvedValueOnce({ success: false });
+    await renderRecords();
+    await screen.findByLabelText('Unlock');
+    await act(async () => appStateHandler!('inactive'));
+    await act(async () => appStateHandler!('active'));
+    expect(auth).toHaveBeenCalledTimes(1);
+    expect(screen.getByLabelText('Unlock')).toBeTruthy();
+  });
+
+  it('offers Delete all while locked, which reveals nothing', async () => {
+    auth.mockResolvedValueOnce({ success: false });
+    await renderRecords();
+    await fireEvent.press(await screen.findByLabelText('Delete all'));
+    await pressAlert('Delete all');
+    expect(removeAll).toHaveBeenCalledWith('u1');
+    expect(list).not.toHaveBeenCalled();
+  });
+
+  it('offers Delete all when the records cannot be read at all', async () => {
+    list.mockRejectedValue(new Error('key store locked'));
+    await renderRecords();
+    await fireEvent.press(await screen.findByLabelText('Delete all'));
+    await pressAlert('Delete all');
+    expect(removeAll).toHaveBeenCalledWith('u1');
+  });
+
+  it('tells the user when Delete all is done', async () => {
+    await renderRecords();
+    await fireEvent.press(await screen.findByLabelText('Delete all'));
+    await pressAlert('Delete all');
+    expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ title: expect.stringMatching(/deleted/i) }));
+  });
+
   it('names the assistant from the constant', async () => {
     await renderRecords();
     expect(await screen.findByText(`${ASSISTANT_NAME} records`)).toBeTruthy();
@@ -261,6 +324,27 @@ describe('Settings', () => {
     expect(rpc.mock.invocationCallOrder[0]).toBeLessThan(close.mock.invocationCallOrder[0]);
     expect(close.mock.invocationCallOrder[0]).toBeLessThan(removeAll.mock.invocationCallOrder[0]);
     await waitFor(async () => expect(await AsyncStorage.getItem(CONSENT_KEY)).toBeNull());
+  });
+
+  it('retries a failed wipe once and tells the user if it still fails', async () => {
+    rpc.mockResolvedValue({ error: null });
+    removeAll.mockRejectedValue(new Error('disk'));
+    await deleteAccount();
+    await waitFor(() => expect(removeAll).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(alertMock).toHaveBeenCalledWith(
+        'Private chats still on this phone',
+        "Your account was deleted, but some private Mike chats couldn't be removed from this phone. Uninstalling SAFEN removes them.",
+      ),
+    );
+  });
+
+  it('says nothing when the retry works', async () => {
+    rpc.mockResolvedValue({ error: null });
+    removeAll.mockRejectedValueOnce(new Error('disk')).mockResolvedValueOnce(undefined);
+    await deleteAccount();
+    await waitFor(() => expect(removeAll).toHaveBeenCalledTimes(2));
+    expect(alertMock).not.toHaveBeenCalled();
   });
 
   it('removes nothing when delete_user fails', async () => {
