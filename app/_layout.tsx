@@ -19,6 +19,7 @@ import { AlertProvider } from '../src/context/AlertContext';
 import { NotificationsProvider } from '../src/context/NotificationsContext';
 import { clearPrefills } from '../src/lib/prefill';
 import { mikeSession } from '../src/lib/mikeSession';
+import { startMikeRecording, purgeExpiredRecords } from '../src/lib/mikeRecord';
 import '../src/services/backgroundLocation';
 
 export default function RootLayout() {
@@ -61,13 +62,21 @@ export default function RootLayout() {
     });
 
     const appState = AppState.addEventListener('change', (next) => mikeSession.handleAppState(next));
+    const stopRecording = startMikeRecording();
 
     return () => {
       isMounted = false;
       appState.remove();
+      stopRecording();
       subscription.unsubscribe();
     };
   }, []);
+
+  // Clean up expired Mike records when the app opens with a session, and when someone signs in.
+  const userId = session?.user?.id;
+  useEffect(() => {
+    if (userId) void purgeExpiredRecords(userId);
+  }, [userId]);
 
   return (
     <ThemeProvider>
