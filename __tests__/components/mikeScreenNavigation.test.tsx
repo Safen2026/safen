@@ -78,6 +78,24 @@ function MikeStub() {
       >
         <Text>report form</Text>
       </Pressable>
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => runAction({ type: 'share_trip', contact_name: 'Tunde' }, nav)}
+      >
+        <Text>trip share</Text>
+      </Pressable>
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => runAction({ type: 'open_screen', screen: 'helplines' }, nav)}
+      >
+        <Text>helplines screen</Text>
+      </Pressable>
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => runAction({ type: 'open_screen', screen: 'updates' }, nav)}
+      >
+        <Text>updates screen</Text>
+      </Pressable>
     </>
   );
 }
@@ -86,7 +104,9 @@ const routes = {
   _layout: () => <Stack screenOptions={{ headerShown: false }} />,
   '(tabs)/_layout': () => <Tabs screenOptions={{ headerShown: false }} />,
   '(tabs)/index': makeTab('home', () => takePrefill('checkIn')),
-  '(tabs)/contacts': makeTab('contacts', () => takePrefill('contact')),
+  '(tabs)/contacts': makeTab('contacts', () => takePrefill('contact') ?? takePrefill('shareTrip')),
+  '(tabs)/helplines': makeTab('helplines'),
+  '(tabs)/updates': makeTab('updates'),
   '(tabs)/report': makeTab('report', () => takePrefill('report')),
   mike: MikeStub,
 };
@@ -113,6 +133,9 @@ describe("Mike's screen in the navigator", () => {
     ['contact form', 'contacts', { name: 'Ada', relationship: 'Friend', phone: '' }],
     ['check-in form', 'home', { destination: 'Ikeja', minutes: 30 }],
     ['report form', 'report', { category: 'fire', details: 'Smoke', lastSeenAt: null, policeReference: null }],
+    ['trip share', 'contacts', { contactName: 'Tunde' }],
+    ['helplines screen', 'helplines', null],
+    ['updates screen', 'updates', null],
   ])('the %s goes back to the open tabs and the %s tab takes the prefill on focus', async (button, tab, value) => {
     await renderRouter(routes);
     await act(() => router.push('/mike'));
@@ -120,7 +143,7 @@ describe("Mike's screen in the navigator", () => {
     await fireEvent.press(screen.getByText(button));
     await act(async () => {});
     expect(log).toContain('unmount:mike');
-    expect(log).toContain(`focus:${tab}:${JSON.stringify(value)}`);
+    expect(log).toContain(value === null ? `focus:${tab}` : `focus:${tab}:${JSON.stringify(value)}`);
     // Only one tab navigator: no second Home mounted on top of the first.
     expect(screen.getAllByText(`screen:${tab}`)).toHaveLength(1);
     // Mike's screen comes back fresh next time.

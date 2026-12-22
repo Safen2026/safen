@@ -30,7 +30,13 @@ const mockRouter = {
   push: jest.fn(), back: jest.fn(), dismissTo: jest.fn(), replace: jest.fn(), navigate: jest.fn(),
   canGoBack: jest.fn(() => true),
 };
-jest.mock('expo-router', () => ({ useRouter: () => mockRouter }));
+let mockFocused = true;
+jest.mock('expo-router', () => ({
+  useRouter: () => mockRouter,
+  // Runs like React Navigation's: the effect runs while focused and cleans up on blur.
+  useFocusEffect: (callback: () => void | (() => void)) =>
+    jest.requireActual('react').useEffect(() => (mockFocused ? callback() : undefined), [callback, mockFocused]),
+}));
 
 let mockAccess: { data: unknown; error: unknown } = { data: true, error: null };
 jest.mock('../../src/lib/supabase', () => ({
@@ -109,9 +115,14 @@ beforeEach(async () => {
   (Location.getForegroundPermissionsAsync as jest.Mock).mockResolvedValue({ status: 'granted' });
   (Location.getLastKnownPositionAsync as jest.Mock).mockResolvedValue({ coords: { latitude: 6.6, longitude: 3.35 } });
   backHandler = null;
+  mockFocused = true;
   jest.spyOn(BackHandler, 'addEventListener').mockImplementation((_event, handler) => {
     backHandler = handler;
-    return { remove: jest.fn() };
+    return {
+      remove: () => {
+        if (backHandler === handler) backHandler = null;
+      },
+    };
   });
 });
 
@@ -208,7 +219,9 @@ describe('the SOS and 112 bar', () => {
     const first = await openChat();
     await send('some men dey follow me');
     expect(barShown()).toBe(true);
-    expect(announce).toHaveBeenCalled();
+    // Announced once, by announceForAccessibility, with no live region repeating it.
+    expect(announce).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('mike-safety-bar').props.accessibilityLiveRegion).toBeUndefined();
     await send('I am inside a shop now');
     expect(barShown()).toBe(true);
     // Close the chat; the next visit starts without the bar.
@@ -228,8 +241,11 @@ describe('the SOS and 112 bar', () => {
     expect(screen.getByLabelText('Swipe right to trigger SOS')).toBeTruthy();
     expect(mockTriggerAlert).not.toHaveBeenCalled();
     expect(screen.queryByText('scope-modal')).toBeNull();
+    // On Android, the chat behind the open sheet is hidden from the screen reader.
+    expect(screen.getByTestId('mike-content', { includeHiddenElements: true }).props.importantForAccessibility).toBe('no-hide-descendants');
     await fireEvent.press(screen.getByLabelText('Close SOS'));
     expect(screen.queryByText('Send SOS')).toBeNull();
+    expect(screen.getByTestId('mike-content').props.importantForAccessibility).toBe('auto');
   });
 
   it('with Contacts Only, the sheet does not mention nearby users', async () => {
@@ -250,6 +266,40 @@ describe('the SOS and 112 bar', () => {
     await send('help');
     await fireEvent.press(screen.getAllByLabelText('Call 112')[0]);
     expect(dialEmergencyNumber).toHaveBeenCalledWith('112', expect.any(String));
+  });
+});
+
+describe('during the access check', () => {
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('a fast check into a normal chat never shows the bar', async () => {
+    await renderScreen();
+    expect(barShown()).toBe(false);
+    await screen.findByLabelText(INPUT);
+    expect(barShown()).toBe(false);
+  });
+
+  it('a check still running at 2 s shows the bar, which stays after the chat opens', async () => {
+    jest.useFakeTimers();
+    const { supabase } = jest.requireMock('../../src/lib/supabase');
+    let answer: (v: unknown) => void = () => {};
+    (supabase.rpc as jest.Mock).mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    await renderScreen();
+    await act(async () => {
+      jest.advanceTimersByTime(1900);
+    });
+    expect(barShown()).toBe(false);
+    await act(async () => {
+      jest.advanceTimersByTime(200);
+    });
+    expect(barShown()).toBe(true);
+    await act(async () => {
+      answer({ data: true, error: null });
+    });
+    await screen.findByLabelText(INPUT);
+    expect(barShown()).toBe(true);
   });
 });
 
@@ -434,6 +484,57 @@ describe('closing', () => {
     expect(handled).toBe(true);
     expect(mikeSession.getState()).toBeNull();
     expect(mockRouter.back).toHaveBeenCalled();
+  });
+
+  it('while a screen is pushed over Mike, Android back is left to that screen and the chat stays', async () => {
+    (sendToMike as jest.Mock).mockResolvedValue(reply({ immediate_danger: true }));
+    const view = await openChat();
+    await send('help');
+    expect(backHandler).not.toBeNull();
+    // A stack screen (medical profile, permissions) is pushed on top: Mike blurs.
+    mockFocused = false;
+    await view.rerender(
+      <SessionContext.Provider value={USER}>
+        <MikeScreen />
+      </SessionContext.Provider>,
+    );
+    expect(backHandler).toBeNull();
+    expect(mikeSession.getState()).not.toBeNull();
+    expect(mockRouter.back).not.toHaveBeenCalled();
+    // Back on Mike: the chat and the bar are still there, and back works again.
+    mockFocused = true;
+    await view.rerender(
+      <SessionContext.Provider value={USER}>
+        <MikeScreen />
+      </SessionContext.Provider>,
+    );
+    expect(backHandler).not.toBeNull();
+    expect(barShown()).toBe(true);
+    expect(screen.getByLabelText(INPUT)).toBeTruthy();
+  });
+
+  it('a chat closed while Mike is on screen (5 minutes in the background) is replaced by a fresh one', async () => {
+    (sendToMike as jest.Mock).mockResolvedValue(reply({ immediate_danger: true, text: 'Old reply' }));
+    await openChat();
+    await send('help');
+    const oldId = mikeSession.getState()!.sessionId;
+    await act(async () => {
+      mikeSession.close();
+    });
+    const fresh = mikeSession.getState();
+    expect(fresh).not.toBeNull();
+    expect(fresh!.sessionId).not.toBe(oldId);
+    expect(fresh!.items).toHaveLength(0);
+    expect(screen.queryByText('Old reply')).toBeNull();
+    expect(screen.getByLabelText(INPUT)).toBeTruthy();
+    expect(barShown()).toBe(false);
+  });
+
+  it('X does not reopen the chat it ended', async () => {
+    await openChat();
+    await fireEvent.press(screen.getByLabelText('Close chat'));
+    await act(async () => {});
+    expect(mikeSession.getState()).toBeNull();
   });
 
   it('opening a form does not end the chat', async () => {

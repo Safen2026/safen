@@ -32,13 +32,16 @@ const CATEGORY_LABEL: Record<ReportCategory, string> = {
   missing_person: 'Missing person',
 };
 
+/** Permissions opened from Mike finishes by going back, not by opening a second set of tabs. */
+export const PERMISSIONS_FROM_MIKE = '/permissions?from=mike' as const;
+
 const SCREENS: Record<ScreenName, { title: string; href: Href; tab: boolean }> = {
   contacts: { title: 'Emergency contacts', href: '/(tabs)/contacts', tab: true },
   report: { title: 'Report an incident', href: '/(tabs)/report', tab: true },
   helplines: { title: 'Helplines', href: '/(tabs)/helplines', tab: true },
   updates: { title: 'Safety updates', href: '/(tabs)/updates', tab: true },
   medical_profile: { title: 'Medical profile', href: '/medical-profile', tab: false },
-  permissions: { title: 'App permissions', href: '/permissions', tab: false },
+  permissions: { title: 'App permissions', href: PERMISSIONS_FROM_MIKE, tab: false },
   safety_guidelines: { title: 'Safety guidelines', href: '/safety-guidelines', tab: false },
 };
 

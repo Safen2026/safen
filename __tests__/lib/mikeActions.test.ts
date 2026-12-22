@@ -124,6 +124,9 @@ describe('runAction', () => {
     expect(r.push).toHaveBeenCalledWith('/medical-profile');
     await runAction({ type: 'open_screen', screen: 'safety_guidelines' }, asRouter(r));
     expect(r.push).toHaveBeenCalledWith('/safety-guidelines');
+    // Permissions knows it came from Mike, so it finishes by going back instead of opening new tabs.
+    await runAction({ type: 'open_screen', screen: 'permissions' }, asRouter(r));
+    expect(r.push).toHaveBeenCalledWith('/permissions?from=mike');
   });
 
   it('show_sos opens the SOS sheet and never triggers anything itself', async () => {

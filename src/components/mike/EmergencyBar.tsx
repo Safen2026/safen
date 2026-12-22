@@ -10,7 +10,10 @@ interface EmergencyBarProps {
   onOpenSos: () => void;
 }
 
-/** SOS and Call 112 under the chat header. Announced to screen readers when it appears. */
+/**
+ * SOS and Call 112 under the chat header. Announced once when it appears, with
+ * announceForAccessibility (iOS and Android); no live region, which would repeat it.
+ */
 export default function EmergencyBar({ onOpenSos }: EmergencyBarProps) {
   const { colors } = useTheme();
 
@@ -19,7 +22,7 @@ export default function EmergencyBar({ onOpenSos }: EmergencyBarProps) {
   }, []);
 
   return (
-    <View style={styles.row} testID="mike-safety-bar" accessibilityLiveRegion="polite">
+    <View style={styles.row} testID="mike-safety-bar">
       <TouchableOpacity
         style={[styles.button, styles.sos]}
         onPress={onOpenSos}

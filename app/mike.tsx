@@ -18,7 +18,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
@@ -30,6 +30,7 @@ import { useMikeAccess } from '../src/hooks/useMikeAccess';
 import { mikeSession, type MikeItem, type SessionState } from '../src/lib/mikeSession';
 import type { MikeAction } from '../src/lib/mike';
 import { ASSISTANT_LABEL, ASSISTANT_NAME, MIKE_ERROR_TEXT } from '../src/constants/mike';
+import { PERMISSIONS_FROM_MIKE } from '../src/lib/mikeActions';
 import { resolveAreaFromCoords, syncPresenceLocation, syncProfileArea } from '../src/utils/areaResolver';
 import MikeRobot from '../src/components/mike/MikeRobot';
 import EmergencyBar from '../src/components/mike/EmergencyBar';
@@ -45,6 +46,7 @@ import GuidanceCard from '../src/components/mike/GuidanceCard';
 type Mode = 'checking' | 'consent' | 'quick_help' | 'chat';
 
 const GREETING = `Hi, I'm ${ASSISTANT_NAME}. What do you need?`;
+const SLOW_CHECK_MS = 2000;
 
 /**
  * Refreshes the saved area and position if location is already allowed. Never asks for
@@ -106,15 +108,37 @@ export default function MikeScreen() {
   else if (consent === 'no') view = 'consent';
   else view = 'chat';
 
+  // A check still running after 2 s shows SOS and 112, and they then stay until the chat
+  // closes. A quick check into a normal chat never shows them.
+  const [slowCheck, setSlowCheck] = useState(false);
+  const checking = view === 'checking';
   useEffect(() => {
-    if (view === 'chat' && userId) mikeSession.open(userId);
-  }, [view, userId]);
+    if (!checking) return;
+    const timer = setTimeout(() => setSlowCheck(true), SLOW_CHECK_MS);
+    return () => clearTimeout(timer);
+  }, [checking]);
+
+  // X and Android back end the chat for good; any other close (5 minutes in the background)
+  // while this screen is up starts a fresh chat, so the screen never goes dead.
+  const endingRef = useRef(false);
+  const hadChatRef = useRef(false);
+  const hasChat = !!chat && chat.userId === userId;
+  useEffect(() => {
+    if (view !== 'chat' || !userId || endingRef.current) return;
+    if (hasChat) {
+      hadChatRef.current = true;
+      return;
+    }
+    if (hadChatRef.current) setSlowCheck(false); // the old chat is gone, and its bar with it
+    mikeSession.open(userId);
+  }, [view, userId, hasChat]);
 
   // The chat state belongs to this person; anything else is not shown.
-  const session: SessionState | null = view === 'chat' && chat?.userId === userId ? chat : null;
-  const showSafety = view === 'quick_help' || view === 'checking' || !!session?.showSafety;
+  const session: SessionState | null = view === 'chat' && hasChat ? chat : null;
+  const showSafety = view === 'quick_help' || slowCheck || !!session?.showSafety;
 
   const endChat = useCallback(() => {
+    endingRef.current = true;
     mikeSession.close();
     if (router.canGoBack()) router.back();
     else router.replace('/(tabs)');
@@ -125,14 +149,17 @@ export default function MikeScreen() {
 
   const sosOpenRef = useRef(sosOpen);
   sosOpenRef.current = sosOpen;
-  useEffect(() => {
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (sosOpenRef.current) setSosOpen(false);
-      else endChat();
-      return true;
-    });
-    return () => sub.remove();
-  }, [endChat]);
+  // Only while Mike is the screen on top: under a pushed screen, back belongs to that screen.
+  useFocusEffect(
+    useCallback(() => {
+      const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+        if (sosOpenRef.current) setSosOpen(false);
+        else endChat();
+        return true;
+      });
+      return () => sub.remove();
+    }, [endChat]),
+  );
 
   const accept = useCallback(async () => {
     if (!userId) return;
@@ -155,7 +182,7 @@ export default function MikeScreen() {
           <UpdatesCard
             updates={reply.updates}
             locationGranted={locationGranted}
-            onOpenPermissions={() => router.push('/permissions')}
+            onOpenPermissions={() => router.push(PERMISSIONS_FROM_MIKE)}
           />
         )}
         {reply &&
@@ -257,6 +284,12 @@ export default function MikeScreen() {
 
   return (
     <View style={[styles.screen, { backgroundColor: colors.background }]}>
+      {/* While the SOS sheet is open, the chat behind it is hidden from Android screen readers. */}
+      <View
+        style={styles.flex}
+        testID="mike-content"
+        importantForAccessibility={sosOpen ? 'no-hide-descendants' : 'auto'}
+      >
       <View style={[styles.header, { paddingTop: insets.top + 8, backgroundColor: colors.white, borderBottomColor: colors.border }]}>
         <View style={styles.headerRow}>
           <TouchableOpacity
@@ -282,6 +315,7 @@ export default function MikeScreen() {
       <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         {body}
       </KeyboardAvoidingView>
+      </View>
       {sosOpen && <SOSSheet onClose={closeSos} />}
     </View>
   );

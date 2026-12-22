@@ -1,5 +1,5 @@
 import { customAlert } from '../src/utils/customAlert';
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -11,7 +11,7 @@ import {
   Platform,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { MaterialCommunityIcons, Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
@@ -26,6 +26,15 @@ import { PermissionCard, PermissionItemConfig } from '../src/components/permissi
 import { syncPushTokenForCurrentUser } from '../src/hooks/usePushNotifications';
 
 export const PERMISSIONS_STORAGE_KEY = '@safen_permissions_completed';
+
+/**
+ * Onboarding finishes by opening the tabs. Opened from Mike (?from=mike) it goes back
+ * instead, so a second set of tabs is never stacked on top of Mike's screen.
+ */
+export function finishPermissions(from: string | string[] | undefined): void {
+  if (from === 'mike' && router.canGoBack()) router.back();
+  else router.replace('/(tabs)');
+}
 
 interface PermissionState {
   location: boolean;
@@ -74,6 +83,10 @@ export default function PermissionsScreen() {
   const insets = useSafeAreaInsets();
   const { colors, isDark } = useTheme();
   const { hapticsEnabled } = useHaptics();
+  const { from } = useLocalSearchParams<{ from?: string }>();
+  // Read through a ref so the memoized handlers below always see the current value.
+  const fromRef = useRef(from);
+  fromRef.current = from;
   const [loading, setLoading] = useState(false);
   const [requestingKey, setRequestingKey] = useState<string | null>(null);
 
@@ -243,7 +256,7 @@ export default function PermissionsScreen() {
     } catch (e) {
       console.error('Failed to write permission status to storage:', e);
     }
-    router.replace('/(tabs)');
+    finishPermissions(fromRef.current);
   };
 
   const allGranted =
