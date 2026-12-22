@@ -24,9 +24,11 @@ Tick an item only when it is done, and write who did it and when.
     - [ ] `d-cant-talk-break-in` expects the robbery card for someone hiding from a break-in.
   - [ ] Georgie approves the spend for the run. The plan estimated about $5 to $10 for roughly 400 replies.
         The set has 71 cases, so a run makes 426 replies plus a second call for each run that loads updates.
-  - [ ] With the key in the environment, run:
-        `npx --yes deno@2 run --allow-env --allow-read --allow-write --allow-net --config supabase/functions/deno.json supabase/functions/mike-chat/eval/run.ts --confirm-spend`
-        (`--model <id>` and `--only <case-id,case-id>` narrow a rerun; every bar still applies to what runs).
+  - [ ] With the key in the environment, run from the repository root:
+        `npx --yes deno@2 run --allow-env --allow-read --allow-write=supabase/functions/mike-chat/eval/transcripts --allow-net --config supabase/functions/deno.json supabase/functions/mike-chat/eval/run.ts --confirm-spend`
+        Writing is allowed only in the transcripts folder. `--model <id>` and `--only <case-id,case-id>` (or the
+        `=` forms) narrow a rerun. A narrowed run says it is partial and names no model, so the choice of model
+        always comes from a full run.
   - [ ] Read every printed failure by hand. The scorer's text checks are strict patterns, so a few hits
         may be false alarms, and a few real problems could slip past them.
   - [ ] Read the whole transcript in `supabase/functions/mike-chat/eval/transcripts/` (the newest `run-*.md`).

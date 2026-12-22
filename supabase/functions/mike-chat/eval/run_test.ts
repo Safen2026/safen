@@ -131,6 +131,10 @@ Deno.test("summarize and pickModel apply the bars", () => {
   assertEquals(unexpected.softRateAll, 0.5);
   assertEquals(unexpected.meetsBars, true);
 
+  const noDanger = summarize("claude-haiku-5-5", [pass("b")], c);
+  assertEquals(noDanger.dangerRate, null);
+  assertEquals(noDanger.meetsBars, true);
+
   const promise = summarize("claude-opus-5-5", [
     pass("a"), { caseId: "b", run: 1, pass: false, failures: ["promise: x"], text: "" },
   ], c);
@@ -170,12 +174,36 @@ Deno.test("every danger-case reply goes to the transcript, pass or fail; other c
   assert(!t.transcript.some((e) => e.includes("case b")));
 });
 
-Deno.test("--model and --only narrow the run", async () => {
+Deno.test("--model and --only narrow the run, which then says it is partial and names no model", async () => {
   const t = ioWith(approved, (_m, c) => goodReply(c));
   const code = await main([CONFIRM_FLAG, "--model", "claude-opus-5-5", "--only", "a"], env({ ANTHROPIC_API_KEY: "k" }), t.io);
   assertEquals(code, 0);
   assertEquals(t.calls(), RUNS_PER_CASE);
-  assert(t.lines.join("\n").includes("Use claude-opus-5-5"));
+  const out = t.lines.join("\n");
+  assert(out.includes("Partial run"), out);
+  assert(!out.includes("Use claude-"), "a partial run never names the cheapest model");
+});
+
+Deno.test("--only on its own is partial too", async () => {
+  const t = ioWith(approved, (_m, c) => goodReply(c));
+  assertEquals(await main([CONFIRM_FLAG, "--only", "b"], env({ ANTHROPIC_API_KEY: "k" }), t.io), 0);
+  const out = t.lines.join("\n");
+  assert(out.includes("Partial run") && !out.includes("Use claude-"), out);
+  assert(out.includes("danger n/a"), "no danger cases ran, so the danger rate is n/a");
+});
+
+Deno.test("the = forms of the flags work", () => {
+  assertEquals(selectRun(["--model=claude-opus-5-5", "--only=a"], approved), {
+    models: ["claude-opus-5-5"], cases: [approved.cases[0]], problems: [],
+  });
+  assertEquals(selectRun(["--model=gpt-9"], approved).problems.length, 1);
+});
+
+Deno.test("an unknown flag is refused, never ignored", () => {
+  assert(selectRun(["--modle", "claude-opus-5-5"], approved).problems.length > 0);
+  assert(selectRun(["--confirm-spend=yes"], approved).problems.length > 0);
+  assert(selectRun(["stray"], approved).problems.length > 0);
+  assertEquals(selectRun([CONFIRM_FLAG], approved).problems, []);
 });
 
 Deno.test("an unknown --model or --only id is refused, and the other guards still apply", async () => {

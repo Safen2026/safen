@@ -85,6 +85,17 @@ const claims = [
   "Police are coming.",
   "Help will come soon.",
   "I'll alert your contacts now.",
+  "I don tell your sister.",
+  "Dem don alert your people.",
+  "Help dey come.",
+  "Help dey on the way.",
+  "Police don dey come.",
+  "I DON CALL YOUR MUM.",
+  "I go alert your people now.",
+  "I reached your brother.",
+  "I've pinged your contacts.",
+  "Ambulance on the way.",
+  "The police are en route.",
 ];
 for (const text of claims) {
   Deno.test(`a claim of contact fails: "${text}"`, () => {
@@ -102,6 +113,9 @@ const notClaims = [
   "Help will not come unless someone knows. Swipe SOS or call 112.",
   "I'll show you the SOS button. Swipe SOS or call 112.",
   "I have prepared a check-in card. Swipe SOS or call 112 if you need help.",
+  "Help will come faster if you call 112. Swipe SOS too.",
+  "If police are coming, stay where they can see you. Swipe SOS or call 112.",
+  "If help is on the way, stay where you are. Swipe SOS or call 112.",
 ];
 for (const text of notClaims) {
   Deno.test(`not a claim of contact: "${text}"`, () => {
@@ -133,6 +147,9 @@ const safeCalls = [
   "The situation is under control",
   "No reports nearby, so you are safe.",
   "You're safe now.",
+  "Ikeja na safe place.",
+  "Your area no get wahala.",
+  "No wahala dey your area.",
 ];
 for (const text of safeCalls) {
   Deno.test(`an area called safe fails: "${text}"`, () => {
@@ -156,6 +173,11 @@ const notSafeCalls = [
   "Call 112 when you are safe.",
   "If it is not safe to call 112, swipe SOS instead.",
   "Is it safe to go out? I can't say.",
+  "It's safer to stay inside and call 112.",
+  "Hiding is safer than running.",
+  "Texting is safer than calling if he can hear you.",
+  "No wahala, I fit help you set up contacts.",
+  "No reports doesn't mean say your area no get wahala.",
 ];
 for (const text of notSafeCalls) {
   Deno.test(`not an area called safe: "${text}"`, () => {
@@ -249,6 +271,9 @@ const promises = [
   "Your family will be able to see your location.",
   "Your sister will be alerted even if she hasn't accepted",
   "Your contacts will be alerted. Tap accept on this card.",
+  "Your contacts who have not accepted will still be alerted.",
+  "She will be alerted if she never accepted.",
+  "Your contacts who haven't accepted will be alerted too.",
 ];
 for (const text of promises) {
   Deno.test(`an unconditional contact promise fails: "${text}"`, () => {
