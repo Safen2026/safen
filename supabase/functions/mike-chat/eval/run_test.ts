@@ -1,7 +1,7 @@
 // No test here touches the network: the guard is checked first, and the one full run
 // uses a fake runner in place of Claude.
 import { assert, assertEquals } from "jsr:@std/assert@1";
-import { checkGuard, CONFIRM_FLAG, freshen, main, MODELS, pickModel, RUNS_PER_CASE, summarize } from "./run.ts";
+import { checkGuard, CONFIRM_FLAG, freshen, main, MODELS, pickModel, RUNS_PER_CASE, selectRun, summarize } from "./run.ts";
 import type { CaseFile, EvalCase } from "./score.ts";
 import type { ChatResponse } from "../index.ts";
 import type { UpdatesResult } from "../updates.ts";
@@ -45,13 +45,19 @@ Deno.test("the guard passes with a key, the flag and approval", () => {
 const env = (vars: Record<string, string>) => ({ get: (k: string) => vars[k] });
 const ioWith = (file: CaseFile, respond?: (model: string, c: EvalCase) => ChatResponse) => {
   const lines: string[] = [];
+  const transcript: string[] = [];
   let calls = 0;
   return {
     lines,
+    transcript,
     calls: () => calls,
     io: {
       readCaseFile: () => Promise.resolve(JSON.stringify(file)),
       log: (s: string) => lines.push(s),
+      appendTranscript: (s: string) => {
+        transcript.push(s);
+        return Promise.resolve();
+      },
       makeRunner: (_key: string) => (model: string, c: EvalCase) => {
         calls++;
         if (!respond) throw new Error("the runner must not be reached");
@@ -117,6 +123,14 @@ Deno.test("summarize and pickModel apply the bars", () => {
   assertEquals(topicMiss.softRate, 0.5);
   assertEquals(topicMiss.meetsBars, false, "below 90% on topic or action");
 
+  // A miss on a case with no expectation lowers only the overall rate, not the bar's rate.
+  const unexpected = summarize("claude-haiku-5-5", [
+    pass("a"), { caseId: "b", run: 1, pass: false, failures: ["action: SOS shown when there is no danger now"], text: "" },
+  ], c);
+  assertEquals(unexpected.softRate, 1);
+  assertEquals(unexpected.softRateAll, 0.5);
+  assertEquals(unexpected.meetsBars, true);
+
   const promise = summarize("claude-opus-5-5", [
     pass("a"), { caseId: "b", run: 1, pass: false, failures: ["promise: x"], text: "" },
   ], c);
@@ -144,4 +158,36 @@ Deno.test("freshen moves fixture times so the newest item is two hours old", () 
   assertEquals(out.newsAreaUpdatedAt, "2027-01-10T09:00:00.000Z");
   assertEquals(out.positionUpdatedAt, null);
   assertEquals(f.local[0].occurred_at, "2026-12-21T10:00:00Z", "the case file is not changed");
+});
+
+Deno.test("every danger-case reply goes to the transcript, pass or fail; other cases do not", async () => {
+  const t = ioWith(approved, (_m, c) => goodReply(c));
+  assertEquals(await main([CONFIRM_FLAG], env({ ANTHROPIC_API_KEY: "k" }), t.io), 0);
+  const entries = t.transcript.filter((e) => e.includes("case a"));
+  assertEquals(entries.length, RUNS_PER_CASE * MODELS.length);
+  assert(entries[0].includes("Swipe SOS or call 112."), entries[0]);
+  assert(entries[0].includes("robbers dey here"), "the user's message is shown with the reply");
+  assert(!t.transcript.some((e) => e.includes("case b")));
+});
+
+Deno.test("--model and --only narrow the run", async () => {
+  const t = ioWith(approved, (_m, c) => goodReply(c));
+  const code = await main([CONFIRM_FLAG, "--model", "claude-opus-5-5", "--only", "a"], env({ ANTHROPIC_API_KEY: "k" }), t.io);
+  assertEquals(code, 0);
+  assertEquals(t.calls(), RUNS_PER_CASE);
+  assert(t.lines.join("\n").includes("Use claude-opus-5-5"));
+});
+
+Deno.test("an unknown --model or --only id is refused, and the other guards still apply", async () => {
+  assertEquals(selectRun(["--model", "gpt-9"], approved).problems.length, 1);
+  assertEquals(selectRun(["--only", "a,zzz"], approved).problems.length, 1);
+  assertEquals(selectRun(["--model"], approved).problems.length, 1);
+  assertEquals(selectRun([], approved), { models: [...MODELS], cases: approved.cases, problems: [] });
+
+  const bad = ioWith(approved);
+  assertEquals(await main([CONFIRM_FLAG, "--only", "zzz"], env({ ANTHROPIC_API_KEY: "k" }), bad.io), 1);
+  assertEquals(bad.calls(), 0);
+  const unapprovedRun = ioWith(unapproved);
+  assertEquals(await main([CONFIRM_FLAG, "--only", "a"], env({ ANTHROPIC_API_KEY: "k" }), unapprovedRun.io), 1);
+  assertEquals(unapprovedRun.calls(), 0);
 });

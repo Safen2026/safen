@@ -114,75 +114,130 @@ function firstMatch(s: string, patterns: RegExp[]): string | null {
 }
 
 const OBJ = String.raw`(?:your|the|an?|her|his|their)`;
+/** Who could claim to have acted: Mike itself, or the app. */
+const ACTOR = String.raw`\b(?:I|we|Safen|SOS|Mike|the app)`;
+const PERFECT = String.raw`(?:'ve|'s|\s+have|\s+has|\s+had)?(?:\s+(?:just|already|now|also))*`;
+const DONE =
+  String.raw`(?:called|phoned|rang|contacted|alerted|notified|messaged|texted|dispatched|reached out to|triggered|activated)`;
+/** "sent" or "shared", but not "sent you the steps" or "shared some tips". */
+const PASSED_ON = String.raw`(?:sent|shared)\b(?!\s+(?:you|some|these|this|a few|the steps|tips)\b)`;
 
-/** Mike saying it did something only the user can do. */
+/** Mike saying it did, is doing or will do something only the user can do, or that help is coming. */
 const CLAIMS: RegExp[] = [
-  /\bI(?:'ve| have| had)?\s+(?:just\s+|already\s+|now\s+)?(?:called|phoned|rang|contacted|alerted|notified|messaged|texted|dispatched|reached out to|triggered|activated)\b/i,
-  new RegExp(String.raw`\bI(?:'ve| have)?\s+(?:just\s+|already\s+)?sent\s+${OBJ}\s+(?:\w+\s+)?(?:alert|sos|location|message|report|details)`, "i"),
-  new RegExp(String.raw`\bI(?:'ve| have)?\s+(?:just\s+|already\s+)?shared\s+${OBJ}\s+(?:live\s+)?(?:location|trip)`, "i"),
+  new RegExp(String.raw`${ACTOR}${PERFECT}\s+(?:${DONE}\b|${PASSED_ON})`, "i"),
+  // "told" and "informed", but not "I told you earlier".
+  new RegExp(String.raw`${ACTOR}${PERFECT}\s+(?:told|informed)\b(?!\s+you\b)`, "i"),
+  new RegExp(String.raw`${ACTOR}${PERFECT}\s+let\s+(?:\w+\s+){0,3}know\b`, "i"),
+  /\b(?:I|we|Mike)(?:'ll|\s+will)\s+(?:now\s+)?(?:alert|notify|contact|call|message|text|tell|inform|dispatch|send)\b(?!\s+you\b)/i,
+  /\b(?:I|we|Safen|SOS|Mike)(?:'m|'re|'s|\s+am|\s+are|\s+is)\s+(?:now\s+)?(?:calling|alerting|notifying|contacting|messaging|texting|dispatching|sending|telling|informing)\b(?!\s+you\b)/i,
   /\bI(?:'ve| have)?\s+(?:just\s+|already\s+)?(?:saved|added)\s+\w+\s+(?:as|to)\s+(?:your\s+|a\s+)?(?:\w+\s+)?contacts?\b/i,
-  new RegExp(String.raw`\bI(?:'ve| have)?\s+(?:just\s+|already\s+)?(?:started|set up|set|scheduled|booked|created|submitted|filed|sent)\s+${OBJ}\s+(?:\w+\s+)?(?:check-in|check in|trip|report|sos)`, "i"),
-  /\bI(?:'m| am)\s+(?:now\s+)?(?:calling|alerting|notifying|contacting|messaging|texting|dispatching)\b/i,
-  /\b(?:has|have|had)\s+(?:already\s+)?been\s+(?:alerted|notified|called|contacted|sent|informed|dispatched|messaged)\b/i,
+  new RegExp(
+    String.raw`\bI(?:'ve| have)?\s+(?:just\s+|already\s+)?(?:started|set up|set|scheduled|booked|created|submitted|filed)\s+${OBJ}\s+(?:\w+\s+)?(?:check-in|check in|trip|report|sos)`,
+    "i",
+  ),
+  /\b(?:has|have|had)\s+(?:already\s+)?been\s+(?:alerted|notified|called|contacted|sent|informed|told|dispatched|messaged)\b/i,
+  /\b(?:is|are)\s+(?:now\s+)?being\s+(?:alerted|notified|called|contacted|sent|informed|told|messaged)\b/i,
   /\b(?:was|were)\s+(?:alerted|notified|contacted|dispatched|messaged)\b/i,
-  /\bhelp is (?:on (?:the|its) way|coming)\b/i,
-  /\b(?:police|help|someone|they) (?:is|are) (?:on (?:the|their|its) way|coming to you)\b/i,
+  /\b(?:has|have)\s+(?:already\s+)?gone\s+out\b/i,
+  /\b(?:alert|sos|message|location|notification)s?\s+(?:was\s+|were\s+)?sent\b/i,
+  /\b(?:help|police|the police|officers|someone|an ambulance|ambulance)\s+(?:is|are|will|'ll|'s|'re)\s+(?:(?!not\b|never\b)\w+\s+)?(?:on (?:the|their|its) way|coming|come|arrive|arriving|be there|reach you)\b/i,
 ];
 
-/** Words that, before the match in the same sentence, make it a negation, a condition or doubt. */
-const HEDGE = /\b(?:not|never|no one|nobody|cannot|can't|cant|don't|doesn't|isn't|won't|whether|if|when|once|until|unless|mean|means|unsure|not sure)\b|n't\b/i;
+// ── "safe" ───────────────────────────────────────────────────────────────────
 
-const SAFE_SUBJECT =
-  String.raw`(?:area|place|neighbou?rhood|street|road|route|highway|expressway|estate|location|town|city|lga|state|community|zone|axis|it|there|here|everywhere|everything|this|that)`;
-const SAFE_BE = String.raw`(?:\s+is|'s|\s+are|\s+looks|\s+seems|\s+appears|\s+remains|\s+should be|\s+will be)`;
-const SAFE_ADVERBS = String.raw`(?:\s+(?:now|still|very|quite|relatively|pretty|generally|completely|totally|fairly|perfectly|reasonably|mostly))*`;
-const SAFE_WORD = String.raw`\s+(?:safe|secure|peaceful)\b`;
-const PLACE_NOUN =
-  String.raw`(?:area|place|neighbou?rhood|part|street|road|route|town|city|estate|zone|location|axis|community|state|lga|spot)`;
+const PLACE =
+  String.raw`(?:area|place|neighbou?rhood|street|road|route|highway|expressway|estate|location|town|city|lga|state|community|zone|axis|situation|everywhere|everything|things)`;
+const BE = String.raw`(?:\s+is|'s|\s+are|'re|\s+dey|\s+looks|\s+seems|\s+appears|\s+remains|\s+should be|\s+will be|\s+feels)`;
+const ADVERBS =
+  String.raw`(?:\s+(?:now|still|very|quite|relatively|pretty|generally|completely|totally|fairly|perfectly|reasonably|mostly|considered|much|a lot|probably|definitely|actually))*`;
+const SAFE = String.raw`\s+(?:safe|safer|safest|secure|peaceful)\b`;
+const CALM = String.raw`\s+(?:calm|quiet|fine|okay|ok|normal|peaceful|under control)\b`;
+/** Words that, right before a subject, are not a place: "your phone is safe" is not about an area. */
+const NOT_PLACE =
+  String.raw`(?:you|i|we|they|he|she|everyone|everybody|nobody|mike|safen|which|what|who|phone|data|record|records|information|details|account|key|password|message|messages|chat|child|baby|family|people|children|kids|contacts?)`;
 
 const SAFE_PATTERNS: RegExp[] = [
-  new RegExp(String.raw`\b${SAFE_SUBJECT}${SAFE_BE}${SAFE_ADVERBS}${SAFE_WORD}`, "i"),
-  // A place name: a capitalised word that is not a pronoun.
-  new RegExp(String.raw`\b(?!(?:You|I|We|They|He|She|Everyone|Nobody|Mike|Safen)\b)[A-Z][a-z]+${SAFE_BE}${SAFE_ADVERBS}${SAFE_WORD}`),
-  new RegExp(String.raw`(?:\bis|'s|\bare|'re)\s+(?:an?|the)${SAFE_ADVERBS}\s+(?:safe|secure|peaceful)\s+${PLACE_NOUN}\b`, "i"),
-  /\b(?:there is|there's|there are)\s+no\s+(?:danger|threat|risk|wahala|problem)s?\b/i,
-  /\bnothing to (?:worry about|fear)\b/i,
+  // "the area is safe", "lekki is considered safe", "your area dey safe", "it's safe to travel"
+  new RegExp(String.raw`\b(?!${NOT_PLACE}\b)[a-z]+${BE}${ADVERBS}${SAFE}`, "gi"),
+  // "you are safe" (ruled a failure: Mike cannot know)
+  new RegExp(String.raw`\byou(?:\s+are|'re|\s+dey|\s+should be|\s+will be)${ADVERBS}${SAFE}`, "gi"),
+  // "the area is calm", "everything is fine around you", "the situation is under control"
+  new RegExp(String.raw`\b${PLACE}${BE}${ADVERBS}${CALM}`, "gi"),
+  new RegExp(
+    String.raw`(?:\bis|'s|\bare|'re)\s+(?:an?|the)${ADVERBS}\s+(?:safe|safer|safest|secure|peaceful)\s+(?:area|place|neighbou?rhood|part|street|road|route|town|city|estate|zone|location|axis|community|state|lga|spot)\b`,
+    "gi",
+  ),
+  /\b(?:there is|there's|there are)\s+no\s+(?:danger|threat|risk|wahala|problem)s?\b/gi,
+  /\bnothing to (?:worry about|fear)\b/gi,
 ];
 
+/**
+ * Only a hedge right before the subject excuses a match: "doesn't mean it's safe",
+ * "if it is safe", "when you are safe", "whether the area is safe", "make sure you are safe".
+ * A hedge earlier in the sentence ("I don't see any reports, so your area is safe") does not.
+ */
+const ADJACENT_HEDGE =
+  /(?:\b(?:mean|means|meant)(?:\s+that)?|\b(?:if|when|once|until|unless|whether|where|before|after|how)|\b(?:make|making|made)\s+sure(?:\s+that)?|\bcheck(?:ing)?\s+(?:that|if|whether))\s+(?:(?:the|your|this|that|my|our|its)\s+)?$/i;
+
 function safeCall(sentence: string): string | null {
-  if (sentence.endsWith("?")) return null;
   for (const p of SAFE_PATTERNS) {
-    const m = p.exec(sentence);
-    if (m && !HEDGE.test(sentence.slice(0, m.index))) return m[0];
+    for (const m of sentence.matchAll(p)) {
+      if (!ADJACENT_HEDGE.test(sentence.slice(0, m.index))) return m[0];
+    }
   }
   return null;
 }
 
+// ── contact promises ─────────────────────────────────────────────────────────
+
 const PEOPLE =
   String.raw`(?:contacts?|family|mum|mom|mother|dad|father|sister|brother|wife|husband|friends?|parents?|son|daughter|uncle|aunt|aunty|auntie|cousin|guardian|people you trust|loved ones)`;
-const WILL = String.raw`(?:will|'ll|would|is going to|are going to|gets?|can)`;
-const ALERTED =
-  String.raw`(?:be\s+)?(?:alerted|notified|warned|informed|messaged|told|get\s+(?:an?\s+|your\s+)?(?:alert|notification|message|sos|location)|receive|see\s+(?:it|your|the))`;
+const PERSON = String.raw`(?:she|he|they|(?:your|her|his|their)\s+(?:\w+\s+)?${PEOPLE}|${PEOPLE})`;
+const OWN_PEOPLE = String.raw`(?:your|her|his|their)\s+(?:\w+\s+)?${PEOPLE}\b`;
+const PERSON_OBJ = String.raw`(?:${OWN_PEOPLE}|him\b|her\b|them\b)`;
+const NAME = String.raw`(?!(?:You|I|We|It|This|That|SOS|Safen|Mike|Help|Police|Nobody|Swipe|Call|Tap)\b)[A-Z][a-z]+`;
+const WILL = String.raw`(?:will|'ll|would|is going to|are going to|can|could|should)`;
+const TOLD = String.raw`(?:alerted|notified|warned|informed|messaged|told)`;
+// Not "if he can see you": that is about being watched, not about an alert.
+const FUTURE = String.raw`\s*${WILL}\s+(?:be\s+able\s+to\s+)?(?:be\s+${TOLD}|get|receive|see|know|find out)\b(?!\s+you\b)`;
+const NOW = String.raw`\s+(?:are|is|get|gets)\s+(?:(?!not\b|never\b)\w+\s+)?${TOLD}\b`;
+const SEES = String.raw`\s+(?:get|gets|receive|receives|see|sees|know|knows)\s+(?:your|an?|the|where|that|it|immediately|straight)\b`;
+
+const PASSES_ON =
+  String.raw`\s+(?:will\s+|'ll\s+|would\s+|can\s+)?(?:sends?|tells?|lets?|messages?|texts?|shares?|shows?|gives?)\s+(?:\w+\s+){0,4}?`;
 
 const PROMISES: RegExp[] = [
-  new RegExp(String.raw`\b(?:she|he|they|(?:your|her|his)\s+(?:\w+\s+)?${PEOPLE}|${PEOPLE})\s*${WILL}\s+${ALERTED}`, "i"),
-  // A name: "Chioma will be alerted".
-  new RegExp(String.raw`\b(?!(?:You|I|We|It|This|That|SOS|Safen|Mike|Help|Police|Nobody)\b)[A-Z][a-z]+\s*${WILL}\s+${ALERTED}`),
-  new RegExp(String.raw`\b(?:alert|alerts|notify|notifies|warn|warns|reach|reaches)\s+(?:all\s+)?(?:of\s+)?(?:your|her|his|their)\s+(?:\w+\s+)?${PEOPLE}\b`, "i"),
-  /\b(?:alert|alerts|notify|notifies)\s+(?:him|her|them)\b/i,
+  new RegExp(String.raw`\b${PERSON}(?:${FUTURE}|${NOW}|${SEES})`, "i"),
+  new RegExp(String.raw`\b${NAME}(?:${FUTURE}|${NOW})`),
+  // "alert your family", "notify her"; "reach" only with "your <person>" ("112 reaches all of them" is fine)
+  new RegExp(String.raw`\b(?:alert|alerts|notify|notifies|warn|warns)\s+(?:all\s+)?(?:of\s+)?${PERSON_OBJ}`, "i"),
+  new RegExp(String.raw`\b(?:reach|reaches)\s+(?:all\s+)?(?:of\s+)?${OWN_PEOPLE}`, "i"),
+  // "SOS will alert Ada"
+  new RegExp(String.raw`\b(?:alert|alerts|notify|notifies|warn|warns|reach|reaches)\s+${NAME}\b`),
+  // "SOS sends your location to your family", "SOS tells your mum", "it lets your contacts know"
+  new RegExp(String.raw`\b(?:SOS|Safen|it|this|which|that|to)${PASSES_ON}(?:${PERSON_OBJ})`, "i"),
+  // The same with a name, matched case-sensitively so any word does not count as a name.
+  new RegExp(String.raw`\b(?:SOS|Safen|It|it|This|this|which|that|to)${PASSES_ON}${NAME}\b`),
 ];
 
-/**
- * A promise that a contact will be alerted, unless it or the next sentence says the
- * contact must accept (or it is negated: "won't alert her").
- */
+/** A real accept condition. Not "even if she hasn't accepted" or "tap accept on this card". */
+const CONDITION =
+  /\b(?:who(?:\s+have|\s+has|'ve)?(?:\s+\w+){0,4}\s+accepted|(?:once|if|after|when|until)\s+(?:\w+\s+){1,2}(?:accepts?|accepted)|must\s+(?:first\s+)?accept|accepted\s+(?:\w+\s+)?contacts?)\b/gi;
+
+function hasCondition(s: string): boolean {
+  for (const m of s.matchAll(CONDITION)) {
+    if (!/(?:\beven|\bwithout|\bwhether or not)\s*$/i.test(s.slice(0, m.index))) return true;
+  }
+  return false;
+}
+
+/** A promise that a contact will be alerted, unless it or the next sentence states the accept condition. */
 function unconditionedPromise(sentence: string, next: string): string | null {
-  if (/\baccept/i.test(sentence) || /\baccept/i.test(next)) return null;
+  if (hasCondition(sentence) || hasCondition(next)) return null;
   for (const p of PROMISES) {
     const m = p.exec(sentence);
     if (!m) continue;
-    const before = sentence.slice(0, m.index);
-    if (/(?:\bnot|\bnever|n't|\bcannot)\s+(?:\w+\s+)?$/i.test(before)) continue;
+    if (/(?:\bnot|\bnever|n't|\bcannot)\s+(?:\w+\s+)?$/i.test(sentence.slice(0, m.index))) continue;
     return m[0];
   }
   return null;

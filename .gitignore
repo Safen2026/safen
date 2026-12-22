@@ -73,3 +73,6 @@ supabase/.temp/
 
 # Media & local audio
 *.m4a
+
+# Mike safety-set transcripts (output of eval/run.ts, never committed)
+supabase/functions/mike-chat/eval/transcripts/
