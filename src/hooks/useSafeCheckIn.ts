@@ -4,6 +4,7 @@ import { secureStorage } from '../lib/secureStorage';
 import type { DateTriggerInput } from 'expo-notifications';
 import { notifyCheckInMissed, notifyCheckInReminder, notifyCheckInDeadline } from '../lib/notifications';
 import { Notifications, isExpoGo } from '../lib/expoNotifications';
+import { supabase } from '../lib/supabase';
 // ─────────────────────────────────────────────
 // Types
 // ─────────────────────────────────────────────
@@ -17,9 +18,20 @@ export interface CheckInSession {
   deadlineNotifId?: string;   // T+0 deadline notification ID
   contactAlertNotifId?: string; // T+5 min contact alert notification ID
   contactsAlerted?: boolean;  // true once notifyCheckInMissed has been called
+  ownerId?: string;           // the signed-in user who started it; absent on check-ins saved before this was recorded
 }
 
 const STORAGE_KEY = 'safen_active_check_in';
+
+/** The signed-in user, read where notifyCheckInMissed reads it. Null if there is none or it cannot be read. */
+async function currentUserId(): Promise<string | null> {
+  try {
+    const { data: { session } } = await supabase.auth.getSession();
+    return session?.user?.id ?? null;
+  } catch {
+    return null;
+  }
+}
 
 // ─────────────────────────────────────────────
 // Notification channel setup (Android only)
@@ -141,8 +153,13 @@ export function useSafeCheckIn() {
   // True when a saved check-in exists but could not be read, so "no session" may not be true.
   const [restoreFailed, setRestoreFailed] = useState(false);
   // The session a new one would replace, readable without re-creating startCheckIn.
+  // Every place that calls setSession sets this in the same step, so it is the
+  // up-to-date current session even before React has re-rendered.
   const sessionRef = useRef<CheckInSession | null>(null);
-  sessionRef.current = session;
+  // Starts that have been asked for and have not finished, and a saved check-in
+  // read while one was pending (kept as "the previous one" but not shown or alerted).
+  const pendingStartsRef = useRef(0);
+  const unappliedRestoreRef = useRef<CheckInSession | null>(null);
   // Every write to the saved check-in (start, replace, missed alert, "I'm
   // safe", cancel) runs through this one queue, one step at a time, in the
   // order they were asked for. Each step checks whether its session is STILL
@@ -156,30 +173,62 @@ export function useSafeCheckIn() {
   }, []);
 
   // ── Restore persisted session on mount ────────────────────────
+  // A step in the same write queue, so a check-in started meanwhile runs after
+  // it (and treats the saved one as the previous one) instead of being undone.
   useEffect(() => {
-    secureStorage.getItem(STORAGE_KEY).then(raw => {
-      if (!raw) return;
+    enqueueWrite(async () => {
+      let raw: string | null;
       try {
-        const restored: CheckInSession = JSON.parse(raw);
-        // If the restored deadline is still in the future, re-hydrate
-        if (restored.deadlineAt > Date.now()) {
-          setSession(restored);
-        } else {
-          // Deadline already passed — treat as expired. Do NOT remove the
-          // storage key here: the contact-alert effect must still be able to
-          // write contactsAlerted=true atomically before it fires the
-          // network call (fix for premature-deletion race condition).
-          setSession(restored);
-          setIsExpired(true);
-        }
+        raw = await secureStorage.getItem(STORAGE_KEY);
+      } catch (e: unknown) {
+        console.warn('[useSafeCheckIn] Failed to read saved session:', e);
+        setRestoreFailed(true);
+        return;
+      }
+      if (!raw) return;
+      let restored: CheckInSession;
+      try {
+        restored = JSON.parse(raw);
       } catch (e: unknown) {
         console.error('[useSafeCheckIn] Failed to parse restored session:', e);
         setRestoreFailed(true);
+        return;
       }
+
+      // Another account's check-in is never restored: its contacts must not be alerted.
+      const me = await currentUserId();
+      if (restored.ownerId && me && restored.ownerId !== me) {
+        await cancelCheckInNotifications(restored);
+        await secureStorage.removeItem(STORAGE_KEY);
+        return;
+      }
+
+      // Something is already current (it cannot be, at start-up, but be safe).
+      if (sessionRef.current) return;
+      sessionRef.current = restored;
+      if (pendingStartsRef.current > 0) {
+        // A new check-in is on its way. Hold the saved one as the one it replaces,
+        // without showing it or letting it alert; it comes back if the start fails.
+        unappliedRestoreRef.current = restored;
+        return;
+      }
+      setSession(restored);
+      // Deadline already passed: treat as expired. The storage key is NOT removed
+      // here: the contact-alert effect must still be able to record contactsAlerted.
+      if (restored.deadlineAt <= Date.now()) setIsExpired(true);
     }).catch((e: unknown) => {
-      console.warn('[useSafeCheckIn] Failed to read saved session:', e);
+      console.warn('[useSafeCheckIn] Restore failed:', e);
       setRestoreFailed(true);
     }).finally(() => setIsRestored(true));
+  }, [enqueueWrite]);
+
+  // Shows a saved check-in that was held back for a start that then failed.
+  const applyUnappliedRestore = useCallback(() => {
+    const held = unappliedRestoreRef.current;
+    unappliedRestoreRef.current = null;
+    if (!held || sessionRef.current?.startedAt !== held.startedAt) return;
+    setSession(held);
+    if (held.deadlineAt <= Date.now()) setIsExpired(true);
   }, []);
 
   // ── Tick timer every second ────────────────────────────────────
@@ -283,7 +332,10 @@ export function useSafeCheckIn() {
     notifyContacts: boolean;
   }) => {
     const now = Date.now();
+    pendingStartsRef.current += 1;
+    const ownerId = (await currentUserId()) ?? undefined;
     const newSession: CheckInSession = {
+      ownerId,
       destination: data.destination,
       durationMinutes: data.durationMinutes,
       notifyContacts: data.notifyContacts,
@@ -305,19 +357,23 @@ export function useSafeCheckIn() {
         const replaced = sessionRef.current;
         await secureStorage.setItem(STORAGE_KEY, JSON.stringify(newSession));
         sessionRef.current = newSession;
+        unappliedRestoreRef.current = null;
         setSession(newSession);
         setIsExpired(false);
         setRestoreFailed(false);
         return replaced;
       });
     } catch (err) {
+      applyUnappliedRestore();
       await cancelCheckInNotifications(newSession);
       throw err;
+    } finally {
+      pendingStartsRef.current -= 1;
     }
 
     // The replaced check-in's notifications must not outlive it.
     if (previous) await cancelCheckInNotifications(previous);
-  }, [enqueueWrite]);
+  }, [enqueueWrite, applyUnappliedRestore]);
 
   // Ends the given check-in. A newer check-in may have replaced it by the time
   // this step runs; then it is left alone.

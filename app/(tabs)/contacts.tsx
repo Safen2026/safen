@@ -26,6 +26,9 @@ import { DeleteContactModal } from '../../src/components/contacts/DeleteContactM
 const MAX_CONTACTS = 5;
 /** How long a waiting add form holds for the contact count before it gives up and opens. */
 const COUNT_WAIT_MS = 5000;
+const STILL_LOADING = 'Contacts are still loading. Try again in a moment.';
+/** A row from the cache is only a placeholder until the real list arrives. */
+const isPlaceholder = (contact: { id: string } | null) => !!contact && /^cached_\d+$/.test(contact.id);
 
 export default function ContactsScreen() {
   const { colors } = useTheme();
@@ -42,6 +45,9 @@ export default function ContactsScreen() {
   const [sheetVisible, setSheetVisible] = useState(false);
   const [selectedContact, setSelectedContact] = useState<Contact | null>(null);
   const [editingContact, setEditingContact] = useState<Contact | null>(null);
+  // Which contact the sheet shows right now, readable from a save that finishes later.
+  const shownContactRef = useRef<Contact | null>(null);
+  shownContactRef.current = editingContact;
   const [initialForm, setInitialForm] = useState<FormData>(EMPTY_FORM);
   const [shareTripContact, setShareTripContact] = useState<TripShareContact | null>(null);
   const [showShareModal, setShowShareModal] = useState(false);
@@ -173,6 +179,11 @@ export default function ContactsScreen() {
   }, []);
 
   const handleNotOnAppConfirm = useCallback((form: FormData, editing: Contact | null) => {
+    // Checked before asking, so the user is not asked about a save that cannot happen yet.
+    if (isPlaceholder(editing)) {
+      showToast({ title: STILL_LOADING, icon: 'information-circle' });
+      return;
+    }
     customAlert(
       'Not on Safen',
       `This number isn't registered on Safen yet. You can still save them — they'll be automatically verified once they join the app. Save anyway?`,
@@ -185,8 +196,8 @@ export default function ContactsScreen() {
 
   const persistContact = async (form: FormData, isOnApp: boolean, contactUserId: string | null, editingContact: Contact | null) => {
     // A row from the cache is only a placeholder until the real list arrives.
-    if (editingContact && /^cached_\d+$/.test(editingContact.id)) {
-      showToast({ title: 'Contacts are still loading. Try again in a moment.', icon: 'information-circle' });
+    if (isPlaceholder(editingContact)) {
+      showToast({ title: STILL_LOADING, icon: 'information-circle' });
       return;
     }
     setSaving(true);
@@ -264,7 +275,8 @@ export default function ContactsScreen() {
       }
     }
 
-    setSheetVisible(false);
+    // Only close the sheet this save belongs to: the user may have opened another contact meanwhile.
+    if ((shownContactRef.current?.id ?? null) === (editingContact?.id ?? null)) setSheetVisible(false);
     await fetchContacts();
     
     showToast({

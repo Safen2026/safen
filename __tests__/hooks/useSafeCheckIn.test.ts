@@ -15,6 +15,7 @@ import { act, renderHook, waitFor } from '@testing-library/react-native';
 import { useSafeCheckIn } from '../../src/hooks/useSafeCheckIn';
 import { secureStorage } from '../../src/lib/secureStorage';
 import { Notifications } from '../../src/lib/expoNotifications';
+import { supabase } from '../../src/lib/supabase';
 
 jest.mock('../../src/lib/secureStorage', () => ({
   secureStorage: { getItem: jest.fn(), setItem: jest.fn(), removeItem: jest.fn() },
@@ -27,6 +28,9 @@ jest.mock('../../src/lib/expoNotifications', () => ({
     scheduleNotificationAsync: jest.fn(),
     cancelScheduledNotificationAsync: jest.fn(),
   },
+}));
+jest.mock('../../src/lib/supabase', () => ({
+  supabase: { auth: { getSession: jest.fn(async () => ({ data: { session: { user: { id: 'user-1' } } } })) } },
 }));
 jest.mock('../../src/lib/notifications', () => ({
   notifyCheckInMissed: jest.fn(),
@@ -714,6 +718,165 @@ describe('useSafeCheckIn (storage that runs writes in order, like secureStorage)
       (secureStorage.setItem as jest.Mock).mockRejectedValueOnce(new Error('disk full'));
       await act(async () => { await result.current.startCheckIn(data).catch(() => {}); });
       expect(result.current.restoreFailed).toBe(true);
+    });
+  });
+});
+
+// ─── Fix round 3: restore through the queue, and only for the owner ───────────
+describe('useSafeCheckIn (restoring at app start)', () => {
+  const { notifyCheckInMissed } = jest.requireMock('../../src/lib/notifications') as { notifyCheckInMissed: jest.Mock };
+  const schedule = Notifications!.scheduleNotificationAsync as jest.Mock;
+  const cancel = Notifications!.cancelScheduledNotificationAsync as jest.Mock;
+  const getSession = supabase.auth.getSession as jest.Mock;
+  const KEY = 'safen_active_check_in';
+  const MIN = 60 * 1000;
+  const data = { destination: 'Airport', durationMinutes: 60, notifyContacts: true };
+  let store: Map<string, string>;
+  let writeQueue: Promise<unknown>;
+  /** While set, reading the saved check-in waits here. Reads do not use the write queue. */
+  let readGate: Promise<void> | null;
+  let removeSpy: jest.Mock;
+
+  const deferred = <T,>() => {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>((res) => { resolve = res; });
+    return { promise, resolve };
+  };
+  const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  const saved = () => JSON.parse(store.get(KEY) ?? 'null');
+  const savedSession = (deadlineOffsetMs: number, extra: object = {}) => ({
+    destination: 'Old Place', durationMinutes: 60, notifyContacts: true,
+    startedAt: Date.now() - 60 * MIN, deadlineAt: Date.now() + deadlineOffsetMs,
+    reminderNotifId: 'old-r', deadlineNotifId: 'old-d', contactAlertNotifId: 'old-c', ...extra,
+  });
+  const signedInAs = (id: string | null) =>
+    getSession.mockResolvedValue({ data: { session: id ? { user: { id } } : null } });
+  const enqueueKeyOp = <T,>(op: () => Promise<T>): Promise<T> => {
+    const next = writeQueue.catch(() => {}).then(op);
+    writeQueue = next;
+    return next;
+  };
+  const cancelledIds = () => cancel.mock.calls.map((c) => c[0]).sort();
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    store = new Map();
+    writeQueue = Promise.resolve();
+    readGate = null;
+    removeSpy = jest.fn();
+    signedInAs('user-1');
+    (secureStorage.getItem as jest.Mock).mockImplementation(async (k: string) => {
+      if (readGate) await readGate;
+      return store.get(k) ?? null;
+    });
+    (secureStorage.setItem as jest.Mock).mockImplementation((k: string, v: string) =>
+      enqueueKeyOp(async () => { store.set(k, v); }));
+    (secureStorage.removeItem as jest.Mock).mockImplementation((k: string) =>
+      enqueueKeyOp(async () => { removeSpy(k); store.delete(k); }));
+    cancel.mockResolvedValue(undefined);
+    notifyCheckInMissed.mockResolvedValue(true);
+    let n = 0;
+    schedule.mockImplementation(async () => `new-${++n}`);
+  });
+
+  const expectRestartKeepsAndAlerts = async () => {
+    expect(saved().destination).toBe('Airport');
+    const restarted = await renderHook(() => useSafeCheckIn());
+    await waitFor(() => expect(restarted.result.current.isRestored).toBe(true));
+    expect(restarted.result.current.session?.destination).toBe('Airport');
+    notifyCheckInMissed.mockClear();
+    store.set(KEY, JSON.stringify({ ...saved(), deadlineAt: Date.now() - 6 * MIN }));
+    await renderHook(() => useSafeCheckIn());
+    await waitFor(() => expect(notifyCheckInMissed).toHaveBeenCalledWith({ destination: 'Airport' }));
+  };
+
+  describe('a check-in started while the saved one is still being read', () => {
+    const startDuringRestore = async (saved: object) => {
+      store.set(KEY, JSON.stringify(saved));
+      const gate = deferred<void>();
+      readGate = gate.promise;
+      const { result } = await renderHook(() => useSafeCheckIn());
+      let started!: Promise<unknown>;
+      await act(async () => { started = result.current.startCheckIn(data); await flush(); });
+      readGate = null;
+      await act(async () => { gate.resolve(); await started; });
+      await flush();
+      return result;
+    };
+
+    it('wins over a saved check-in that is still running, and cancels the saved one\'s notifications', async () => {
+      const result = await startDuringRestore(savedSession(30 * MIN));
+      expect(result.current.session?.destination).toBe('Airport');
+      expect(cancelledIds()).toEqual(['old-c', 'old-d', 'old-r']);
+      await expectRestartKeepsAndAlerts();
+    });
+
+    it('wins over a saved check-in that was already missed, and the missed one is not alerted again', async () => {
+      const result = await startDuringRestore(savedSession(-6 * MIN));
+      expect(result.current.session?.destination).toBe('Airport');
+      expect(notifyCheckInMissed).not.toHaveBeenCalledWith({ destination: 'Old Place' });
+      expect(cancelledIds()).toEqual(['old-c', 'old-d', 'old-r']);
+      await expectRestartKeepsAndAlerts();
+    });
+
+    it('gives the saved check-in back if the new one fails to start', async () => {
+      store.set(KEY, JSON.stringify(savedSession(30 * MIN)));
+      const gate = deferred<void>();
+      readGate = gate.promise;
+      const { result } = await renderHook(() => useSafeCheckIn());
+      (secureStorage.setItem as jest.Mock).mockRejectedValueOnce(new Error('disk full'));
+      let started!: Promise<unknown>;
+      await act(async () => { started = result.current.startCheckIn(data).catch(() => {}); await flush(); });
+      readGate = null;
+      await act(async () => { gate.resolve(); await started; });
+      expect(result.current.session?.destination).toBe('Old Place');
+      expect(saved().destination).toBe('Old Place');
+      expect(cancelledIds()).toEqual(['new-1', 'new-2', 'new-3']);
+    });
+  });
+
+  describe('who owns the saved check-in', () => {
+    it('restores one owned by the signed-in user, and a missed one still alerts', async () => {
+      store.set(KEY, JSON.stringify(savedSession(-6 * MIN, { ownerId: 'user-1' })));
+      const { result } = await renderHook(() => useSafeCheckIn());
+      await waitFor(() => expect(result.current.session?.contactsAlerted).toBe(true));
+      expect(notifyCheckInMissed).toHaveBeenCalledWith({ destination: 'Old Place' });
+    });
+
+    it('removes another user\'s check-in, cancels its notifications and alerts nobody', async () => {
+      store.set(KEY, JSON.stringify(savedSession(-6 * MIN, { ownerId: 'user-1' })));
+      signedInAs('user-2');
+      const { result } = await renderHook(() => useSafeCheckIn());
+      await waitFor(() => expect(result.current.isRestored).toBe(true));
+      expect(result.current.session).toBeNull();
+      expect(result.current.isActive).toBe(false);
+      expect(store.has(KEY)).toBe(false);
+      expect(cancelledIds()).toEqual(['old-c', 'old-d', 'old-r']);
+      expect(notifyCheckInMissed).not.toHaveBeenCalled();
+    });
+
+    it('restores a check-in saved before owners were recorded, for whoever signs in', async () => {
+      store.set(KEY, JSON.stringify(savedSession(30 * MIN)));
+      signedInAs('user-2');
+      const { result } = await renderHook(() => useSafeCheckIn());
+      await waitFor(() => expect(result.current.isActive).toBe(true));
+      expect(result.current.session?.destination).toBe('Old Place');
+    });
+
+    it('saves the signed-in user with a new check-in', async () => {
+      signedInAs('user-2');
+      const { result } = await renderHook(() => useSafeCheckIn());
+      await waitFor(() => expect(result.current.isRestored).toBe(true));
+      await act(async () => { await result.current.startCheckIn(data); });
+      expect(saved().ownerId).toBe('user-2');
+      expect(result.current.session?.ownerId).toBe('user-2');
+    });
+
+    it('still restores when the signed-in user cannot be read', async () => {
+      store.set(KEY, JSON.stringify(savedSession(30 * MIN, { ownerId: 'user-1' })));
+      getSession.mockRejectedValue(new Error('offline'));
+      const { result } = await renderHook(() => useSafeCheckIn());
+      await waitFor(() => expect(result.current.isActive).toBe(true));
     });
   });
 });

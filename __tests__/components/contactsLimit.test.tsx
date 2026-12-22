@@ -230,13 +230,6 @@ describe('a form that was asked for by the openAdd route', () => {
 });
 
 describe('saving a contact', () => {
-  const typeAndAdd = async () => {
-    await fireEvent.changeText(screen.getByLabelText('Full Name Input'), 'Ada Okafor');
-    await fireEvent.changeText(screen.getByLabelText('Phone Number Input'), '08012345678');
-    // The sheet checks the number after a short pause before it enables the button.
-    await waitFor(() => expect(screen.getByLabelText('Add Contact', { exact: true }).props.accessibilityState.disabled).toBe(false), { timeout: 3000 });
-    await fireEvent.press(screen.getByLabelText('Add Contact', { exact: true }));
-  };
   const addButtonInSheet = () => screen.getAllByLabelText('Add Contact').slice(-1)[0];
 
   it('rechecks the count just before inserting a NEW contact and refuses a sixth', async () => {
@@ -281,15 +274,14 @@ describe('saving a contact', () => {
     expect(mockUpdate).toHaveBeenCalledTimes(1);
     expect(limitShown()).toBe(false);
     expect(mockInsert).not.toHaveBeenCalled();
-    void typeAndAdd;
   });
 });
 
 describe('saving an edit', () => {
   const unlinked = (i: number): Row => ({ ...row(i), contact_user_id: null });
   const openEditFor = async (name: string) => {
-    // The add/edit sheet may already be open (a Modal hides what is behind it from queries).
-    const hidden = { includeHiddenElements: true };
+    // The add/edit sheet may already be open, and a Modal blocks presses on what is behind it,
+    // so the card and the Edit button are tapped through handles the mocks register.
     await act(async () => mockCardTaps[name]());
     await act(async () => mockEditTap.current!());
   };
@@ -311,6 +303,20 @@ describe('saving an edit', () => {
     expect(mockUpdate).toHaveBeenCalledTimes(1);
     expect(mockUpdate.mock.calls[0][1]).toEqual(expect.objectContaining({ name: 'Contact 0', phone: '08010000000' }));
     expect(mockUpdateWhere).toHaveBeenCalledWith(expect.objectContaining({ id: 'c0' }));
+    // A's save finishing must not close the sheet the user has opened for B.
+    expect(sheetOpen()).toBe(true);
+    expect(screen.getByLabelText('Full Name Input').props.value).toBe('Contact 1');
+  });
+
+  it('closes the sheet when the save finishes and nothing else was opened', async () => {
+    mockServerRows = [unlinked(0)];
+    await render(<ContactsScreen />);
+    await waitFor(() => expect(screen.getByLabelText('Open Contact 0')).toBeTruthy());
+    await openEditFor('Contact 0');
+    await fireEvent.press(screen.getByLabelText('Save Changes'));
+    await settle();
+    expect(mockUpdate).toHaveBeenCalledTimes(1);
+    expect(sheetOpen()).toBe(false);
   });
 
   it('does not save an edit to a cached placeholder row, says contacts are still loading and keeps the sheet open', async () => {
