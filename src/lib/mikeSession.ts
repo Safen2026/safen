@@ -1,7 +1,8 @@
 /**
  * The current chat with Mike: one module-level, in-memory store, so opening a form from
  * the chat does not lose it. Nothing here is saved anywhere and no message text is logged.
- * `onExchange` is the one hook for what comes next (the encrypted record, Task 12).
+ * `onExchange` is the one hook for what comes next (the encrypted record, Task 12); it
+ * fires after every completed send, including failed ones.
  *
  * A reply that arrives after close(), or after open() for another person, is ignored.
  */
@@ -57,6 +58,17 @@ function buildMessages(items: MikeItem[]): ChatMessage[] {
   return first === -1 ? [] : recent.slice(first);
 }
 
+function notifyExchange(): void {
+  const snapshot = state!;
+  exchangeListeners.forEach((cb) => {
+    try {
+      cb(snapshot);
+    } catch {
+      // a listener's failure must not break the chat
+    }
+  });
+}
+
 function dispatch(): Promise<void> {
   const current = state!;
   const sessionId = current.sessionId;
@@ -71,6 +83,7 @@ function dispatch(): Promise<void> {
 
     if (res.status !== 'ok') {
       update({ pending: false, error: res.status, showSafety: true });
+      notifyExchange(); // the user's message is recorded even when no reply came
       return;
     }
     const danger = res.immediate_danger || res.actions.some((a) => a.type === 'show_sos');
@@ -80,14 +93,7 @@ function dispatch(): Promise<void> {
       showSafety: state.showSafety || danger,
       items: [...state.items, { id: newId('m'), role: 'mike', text: res.text, at: Date.now(), reply: res }],
     });
-    const snapshot = state!;
-    exchangeListeners.forEach((cb) => {
-      try {
-        cb(snapshot);
-      } catch {
-        // a listener's failure must not break the chat
-      }
-    });
+    notifyExchange();
   })();
   inflight = run;
   void run.finally(() => {
@@ -156,7 +162,7 @@ export const mikeSession = {
     listeners.forEach((l) => l());
   },
 
-  /** Called for every exchange Mike answered. Not called for failures or for a chat that was closed. */
+  /** Called after every completed send, answered or not. Not called for a chat that was closed. */
   onExchange(cb: (s: SessionState) => void): () => void {
     exchangeListeners.add(cb);
     return () => {

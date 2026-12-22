@@ -25,6 +25,8 @@ export interface RecordDeps {
     read(p: string): Promise<Uint8Array>;
     writeAtomic(p: string, b: Uint8Array): Promise<void>;
     remove(p: string): Promise<void>;
+    /** When the file was last written (ms since epoch), or null when that is not known. */
+    modifiedAt?(p: string): Promise<number | null>;
   };
   keys: {
     get(userId: string): Promise<Uint8Array | null>;
@@ -37,6 +39,7 @@ export interface RecordDeps {
 const ROOT = 'mike-records';
 const EXT = '.bin';
 const NONCE_BYTES = 24;
+const KEY_BYTES = 32;
 const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 const SAFE_SEGMENT = /^[A-Za-z0-9-]{1,80}$/;
 const SAVE_FAILED_TITLE = "This chat couldn't be saved on your phone";
@@ -55,6 +58,7 @@ export function createRecordStore(deps: RecordDeps) {
   const aad = (userId: string, id: string) => encoder.encode(`${userId}:${id}`);
 
   // Saves, keep changes and removals for one record run one after another.
+  const queueKey = (userId: string, id: string) => `${userId}/${id}`;
   const queues = new Map<string, Promise<unknown>>();
   function enqueue<T>(key: string, task: () => Promise<T>): Promise<T> {
     const run = (queues.get(key) ?? Promise.resolve()).then(task, task);
@@ -66,22 +70,32 @@ export function createRecordStore(deps: RecordDeps) {
     return run;
   }
 
+  // removeAll holds a gate so no new save for that person starts until it is done.
+  const gates = new Map<string, Promise<void>>();
+  function enqueueFor<T>(userId: string, id: string, task: () => Promise<T>): Promise<T> {
+    const gate = gates.get(userId);
+    const key = queueKey(userId, id);
+    return gate ? gate.then(() => enqueue(key, task)) : enqueue(key, task);
+  }
+
   async function recordIds(userId: string): Promise<string[]> {
     const names = await deps.files.list(dirOf(userId));
     return names.filter((n) => n.endsWith(EXT)).map((n) => n.slice(0, -EXT.length));
   }
 
-  // One key per person. Made only when they have no key and no files that would need one.
+  /** The stored key, or null when there is none or it is not a 32-byte key. Rethrows if the key store fails. */
+  async function usableKey(userId: string): Promise<Uint8Array | null> {
+    const k = await deps.keys.get(userId);
+    return k && k.length === KEY_BYTES ? k : null;
+  }
+
+  // One key per person. A new one is made only when the key store answered and has no usable key
+  // (if it throws, e.g. the phone is locked, the save is refused and nothing is replaced).
   const keyWork = new Map<string, Promise<Uint8Array>>();
   function keyForWriting(userId: string): Promise<Uint8Array> {
     const pending = keyWork.get(userId);
     if (pending) return pending;
-    const work = (async () => {
-      const existing = await deps.keys.get(userId);
-      if (existing) return existing;
-      if ((await recordIds(userId)).length > 0) throw new Error('key missing for existing records');
-      return deps.keys.create(userId);
-    })();
+    const work = (async () => (await usableKey(userId)) ?? (await deps.keys.create(userId)))();
     keyWork.set(userId, work);
     const clear = () => {
       if (keyWork.get(userId) === work) keyWork.delete(userId);
@@ -115,13 +129,11 @@ export function createRecordStore(deps: RecordDeps) {
     await deps.files.writeAtomic(pathOf(userId, r.id), await encrypt(key, userId, r));
   }
 
-  const queueKey = (userId: string, id: string) => `${userId}/${id}`;
-
   async function readAll(userId: string) {
     segment(userId);
     const ids = await recordIds(userId);
     if (ids.length === 0) return { records: [] as MikeRecord[], unreadable: [] as string[] };
-    const key = await deps.keys.get(userId);
+    const key = await usableKey(userId);
     if (!key) return { records: [], unreadable: ids.sort() };
     const records: MikeRecord[] = [];
     const unreadable: string[] = [];
@@ -135,10 +147,15 @@ export function createRecordStore(deps: RecordDeps) {
     return { records, unreadable: unreadable.sort() };
   }
 
+  async function removeRecord(userId: string, id: string): Promise<void> {
+    const path = pathOf(userId, id);
+    await enqueueFor(userId, id, () => deps.files.remove(path));
+  }
+
   return {
     async save(userId: string, r: MikeRecord): Promise<void> {
       pathOf(userId, r.id); // validates both
-      await enqueue(queueKey(userId, r.id), async () => {
+      await enqueueFor(userId, r.id, async () => {
         const key = await keyForWriting(userId);
         const stored = await open(key, userId, r.id);
         await write(userId, key, { ...r, kept: stored ? stored.kept : r.kept });
@@ -149,36 +166,64 @@ export function createRecordStore(deps: RecordDeps) {
 
     async setKept(userId: string, id: string, kept: boolean): Promise<void> {
       pathOf(userId, id);
-      await enqueue(queueKey(userId, id), async () => {
-        const key = await deps.keys.get(userId);
+      await enqueueFor(userId, id, async () => {
+        const key = await usableKey(userId);
         const stored = key ? await open(key, userId, id) : null;
         if (!key || !stored) throw new Error('record cannot be opened');
         await write(userId, key, { ...stored, kept });
       });
     },
 
-    async remove(userId: string, id: string): Promise<void> {
-      const path = pathOf(userId, id);
-      await enqueue(queueKey(userId, id), () => deps.files.remove(path));
-    },
+    remove: removeRecord,
 
+    /** Waits for saves in flight, deletes every file, then the key. */
     async removeAll(userId: string): Promise<void> {
       const dir = dirOf(userId);
-      for (const name of await deps.files.list(dir)) {
-        if (name.includes('/') || name.includes('..')) continue;
-        await deps.files.remove(`${dir}/${name}`);
+      const work = (async () => {
+        const prefix = `${userId}/`;
+        for (;;) {
+          const live = [...queues.entries()].filter(([k]) => k.startsWith(prefix)).map(([, q]) => q);
+          const keyBusy = keyWork.get(userId);
+          if (live.length === 0 && !keyBusy) break;
+          await Promise.all(live);
+          await keyBusy?.catch(() => undefined);
+        }
+        for (const name of await deps.files.list(dir)) {
+          if (name.includes('/') || name.includes('..')) continue;
+          await deps.files.remove(`${dir}/${name}`);
+        }
+        await deps.keys.remove(userId); // only after the files are gone
+      })();
+      const gate = work.then(() => undefined, () => undefined);
+      gates.set(userId, gate);
+      try {
+        await work;
+      } finally {
+        if (gates.get(userId) === gate) gates.delete(userId);
       }
-      await deps.keys.remove(userId); // only after the files are gone
     },
 
-    /** Deletes unkept records last updated over 30 days ago. Unreadable files are left alone. */
+    /**
+     * Deletes unkept records last updated over 30 days ago. Files that cannot be opened are
+     * left for the user, except when there is no usable key at all: then they go once the
+     * file itself is over 30 days old (kept if its age is unknown).
+     */
     async purgeExpired(userId: string, now: number): Promise<number> {
-      const { records } = await readAll(userId);
+      const { records, unreadable } = await readAll(userId);
       let removed = 0;
       for (const r of records) {
         if (!r.kept && now - r.updatedAt > RETENTION_MS) {
-          await this.remove(userId, r.id);
+          await removeRecord(userId, r.id);
           removed += 1;
+        }
+      }
+      if (unreadable.length > 0 && !(await usableKey(userId)) && deps.files.modifiedAt) {
+        for (const id of unreadable) {
+          const at = await deps.files.modifiedAt(pathOf(userId, id));
+          if (at !== null && now - at > RETENTION_MS) {
+            await removeRecord(userId, id);
+            removed += 1;
+          }
         }
       }
       return removed;
@@ -193,47 +238,55 @@ const unhex = (s: string) => Uint8Array.from(s.match(/../g) ?? [], (h) => parseI
 const keyName = (userId: string) => `mike_record_key_${segment(userId)}`;
 const keyOptions = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
 
+// expo-file-system moves rewrite the moved object's uri and never overwrite, so every step
+// builds its own File and nothing is reused after a move.
 const target = (rel: string) => new File(Paths.document, rel);
+const parentOf = (rel: string) => rel.slice(0, rel.lastIndexOf('/'));
+
+/** A save that stopped between its two moves leaves only the older copy: put it back. */
+function recover(dirRel: string): void {
+  const d = new Directory(Paths.document, dirRel);
+  if (!d.exists) return;
+  for (const item of d.list()) {
+    if (item instanceof File && item.uri.endsWith(`${EXT}.old`)) {
+      const liveUri = item.uri.slice(0, -'.old'.length);
+      if (!new File(liveUri).exists) new File(item.uri).move(new File(liveUri));
+    }
+  }
+}
 
 const realDeps: RecordDeps = {
   files: {
     async list(dir) {
       const d = new Directory(Paths.document, dir);
       if (!d.exists) return [];
-      // A save that stopped between its two moves leaves only the older copy: put it back.
-      for (const item of d.list()) {
-        if (item instanceof File && item.uri.endsWith(`${EXT}.old`)) {
-          const live = new File(item.uri.slice(0, -'.old'.length));
-          if (!live.exists) item.move(live);
-        }
-      }
+      recover(dir);
       return d.list().filter((i): i is File => i instanceof File).map((f) => decodeURIComponent(f.uri.split('/').pop() ?? ''));
     },
     async read(p) {
+      recover(parentOf(p));
       return target(p).bytes();
     },
     async writeAtomic(p, b) {
-      const dir = new Directory(Paths.document, p.slice(0, p.lastIndexOf('/')));
-      dir.create({ idempotent: true, intermediates: true });
-      const live = target(p);
+      new Directory(Paths.document, parentOf(p)).create({ idempotent: true, intermediates: true });
+      recover(parentOf(p));
+      if (target(`${p}.tmp`).exists) target(`${p}.tmp`).delete();
       const tmp = target(`${p}.tmp`);
-      const old = target(`${p}.old`);
-      if (tmp.exists) tmp.delete();
       tmp.create();
       tmp.write(b);
-      if (!live.exists) {
-        tmp.move(live);
+      if (!target(p).exists) {
+        target(`${p}.tmp`).move(target(p));
         return;
       }
-      if (old.exists) old.delete();
-      live.move(old);
+      if (target(`${p}.old`).exists) target(`${p}.old`).delete();
+      target(p).move(target(`${p}.old`));
       try {
-        tmp.move(live);
+        target(`${p}.tmp`).move(target(p));
       } catch (e) {
-        old.move(live); // put the earlier copy back
+        target(`${p}.old`).move(target(p)); // put the earlier copy back
         throw e;
       }
-      old.delete();
+      target(`${p}.old`).delete();
     },
     async remove(p) {
       for (const suffix of ['', '.tmp', '.old']) {
@@ -241,14 +294,22 @@ const realDeps: RecordDeps = {
         if (f.exists) f.delete();
       }
     },
+    async modifiedAt(p) {
+      try {
+        const f = target(p);
+        return f.exists ? (f.info().modificationTime ?? null) : null;
+      } catch {
+        return null;
+      }
+    },
   },
   keys: {
     async get(userId) {
       const v = await SecureStore.getItemAsync(keyName(userId), keyOptions);
-      return v ? unhex(v) : null;
+      return v && /^[0-9a-f]{64}$/.test(v) ? unhex(v) : null;
     },
     async create(userId) {
-      const key = await Crypto.getRandomBytesAsync(32);
+      const key = await Crypto.getRandomBytesAsync(KEY_BYTES);
       await SecureStore.setItemAsync(keyName(userId), hex(key), keyOptions);
       return key;
     },

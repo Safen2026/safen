@@ -197,14 +197,17 @@ describe('failure and retry', () => {
     ['unavailable', 'unavailable'],
     ['limited', 'limited'],
     ['disabled', 'disabled'],
-  ] as const)('maps a %s response to error %s and does not fire onExchange', async (status, error) => {
+  ] as const)('maps a %s response to error %s and still fires onExchange with the user message', async (status, error) => {
     mockSend.mockResolvedValue(reply({ status }));
     const exchanged = jest.fn();
     mikeSession.onExchange(exchanged);
     mikeSession.open('u1');
     await mikeSession.send('x');
     expect(mikeSession.getState()!.error).toBe(error);
-    expect(exchanged).not.toHaveBeenCalled();
+    expect(exchanged).toHaveBeenCalledTimes(1);
+    const seen = exchanged.mock.calls[0][0];
+    expect(seen.error).toBe(error);
+    expect(seen.items.map((i: { role: string }) => i.role)).toEqual(['user']);
   });
 
   it('a send after a failure clears the error', async () => {

@@ -16,6 +16,7 @@ const DAY = 24 * 60 * 60 * 1000;
 function memoryDeps() {
   const store = new Map<string, Uint8Array>();
   const keys = new Map<string, Uint8Array>();
+  const mtimes = new Map<string, number | null>();
   const deps: RecordDeps = {
     files: {
       async list(dir) {
@@ -33,13 +34,15 @@ function memoryDeps() {
       async remove(p) {
         store.delete(p);
       },
+      async modifiedAt(p) {
+        return mtimes.has(p) ? mtimes.get(p)! : null;
+      },
     },
     keys: {
       async get(u) {
         return keys.get(u)?.slice() ?? null;
       },
       async create(u) {
-        if (keys.has(u)) throw new Error('exists');
         const k = new Uint8Array(nodeRandom(32));
         keys.set(u, k);
         return k.slice();
@@ -52,7 +55,7 @@ function memoryDeps() {
       return new Uint8Array(nodeRandom(n));
     },
   };
-  return { deps, store, keys };
+  return { deps, store, keys, mtimes };
 }
 
 const rec = (id: string, over: Partial<MikeRecord> = {}): MikeRecord => ({
@@ -132,7 +135,7 @@ describe('record store', () => {
     expect(unreadable).toEqual(['chat-1']);
   });
 
-  it('treats files as unreadable when the key is gone, and never makes a new key', async () => {
+  it('lists files as unreadable when the key is gone, then starts a new key and keeps saving', async () => {
     const { deps, keys } = memoryDeps();
     const s = createRecordStore(deps);
     await s.save(U_A, rec('chat-1'));
@@ -140,10 +143,70 @@ describe('record store', () => {
     const out = await s.list(U_A);
     expect(out.records).toEqual([]);
     expect(out.unreadable).toEqual(['chat-1']);
-    await expect(s.save(U_A, rec('chat-2'))).rejects.toThrow();
-    expect(keys.has(U_A)).toBe(false);
-    expect(await s.purgeExpired(U_A, 1_700_000_000_000 + 99 * DAY)).toBe(0);
+    await s.save(U_A, rec('chat-2'));
+    expect(keys.has(U_A)).toBe(true);
+    const after = await s.list(U_A);
+    expect(after.records.map((r) => r.id)).toEqual(['chat-2']);
+    expect(after.unreadable).toEqual(['chat-1']);
+  });
+
+  it('treats a wrong-length key as no key', async () => {
+    const { deps, keys } = memoryDeps();
+    const s = createRecordStore(deps);
+    await s.save(U_A, rec('chat-1'));
+    keys.set(U_A, new Uint8Array(5));
     expect((await s.list(U_A)).unreadable).toEqual(['chat-1']);
+    deps.keys.get = async () => new Uint8Array(5);
+    await s.save(U_A, rec('chat-2'));
+    expect(keys.get(U_A)!.length).toBe(32);
+  });
+
+  it('refuses to save, and makes no key, when the key store throws', async () => {
+    const { deps, keys, store } = memoryDeps();
+    deps.keys.get = async () => {
+      throw new Error('locked');
+    };
+    const s = createRecordStore(deps);
+    await expect(s.save(U_A, rec('chat-1'))).rejects.toThrow();
+    expect(keys.size).toBe(0);
+    expect(store.size).toBe(0);
+  });
+
+  it('purges undecryptable files by age only when there is no usable key', async () => {
+    const { deps, store, keys, mtimes } = memoryDeps();
+    const s = createRecordStore(deps);
+    const now = 1_800_000_000_000;
+    await s.save(U_A, rec('a', { updatedAt: now }));
+    await s.save(U_A, rec('b', { updatedAt: now }));
+    await s.save(U_A, rec('c', { updatedAt: now }));
+    const p = (id: string) => [...store.keys()].find((k) => k.endsWith(`${id}.bin`))!;
+    mtimes.set(p('a'), now - 40 * DAY);
+    mtimes.set(p('b'), now - 5 * DAY);
+    // c has no modification time: it is kept
+    expect(await s.purgeExpired(U_A, now)).toBe(0); // usable key: nothing unreadable is purged
+    keys.delete(U_A);
+    expect(await s.purgeExpired(U_A, now)).toBe(1);
+    expect((await s.list(U_A)).unreadable).toEqual(['b', 'c']);
+  });
+
+  it('removeAll waits for a save in flight', async () => {
+    const { deps, store, keys } = memoryDeps();
+    const realWrite = deps.files.writeAtomic;
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    deps.files.writeAtomic = async (p, b) => {
+      await held;
+      return realWrite(p, b);
+    };
+    const s = createRecordStore(deps);
+    const saving = s.save(U_A, rec('chat-1'));
+    await new Promise((r) => setTimeout(r, 10));
+    const removing = s.removeAll(U_A);
+    await new Promise((r) => setTimeout(r, 10));
+    release();
+    await Promise.all([saving, removing]);
+    expect(store.size).toBe(0);
+    expect(keys.has(U_A)).toBe(false);
   });
 
   it('creates a key only once when saves start together', async () => {
