@@ -79,12 +79,28 @@ describe('emergency guidance data', () => {
     }
   });
 
-  it('only offers 112 and SOS to a person being held when they can do it unseen', () => {
+  it('only offers 112 and SOS to a person being held when no one can see or hear', () => {
     const card = EMERGENCY_GUIDANCE.find((c) => c.topic === 'kidnap_threat')!;
     expect(card.title).toBe('If you are being taken or held');
-    for (const s of card.steps.filter((x) => /112|SOS/.test(x))) {
-      expect(s).toMatch(/without being seen/);
+    expect(card.steps.length).toBeGreaterThanOrEqual(3);
+    const call = card.steps.filter((x) => /112/.test(x));
+    const sos = card.steps.filter((x) => /SOS/.test(x));
+    expect(call.length).toBe(1);
+    expect(sos.length).toBe(1);
+    expect(call[0]).toMatch(/without being seen or heard/);
+    expect(sos[0]).toMatch(/no one can see or hear you/);
+    expect(sos[0]).toMatch(/vibrate/);
+  });
+
+  it('lists no unidentified or unrelated source', () => {
+    for (const c of EMERGENCY_GUIDANCE) {
+      for (const s of c.sources) expect(s.url).not.toContain('npf.gov.ng');
     }
+  });
+
+  it('keeps park out of the way for someone who stopped to help', () => {
+    const crash = EMERGENCY_GUIDANCE.find((c) => c.topic === 'accident')!;
+    expect(crash.steps.some((x) => /park out of the way/.test(x))).toBe(true);
   });
 
   it('lists no source that is known to be dead', () => {

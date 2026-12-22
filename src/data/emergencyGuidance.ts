@@ -17,29 +17,26 @@ export interface GuidanceCardData {
   reviewedOn: string | null;
 }
 
-// These police pages block automated fetches. They open in a browser; the card reviewer must open them there.
+// Some of these pages block automated fetches, so they were not opened while the cards were
+// written. The card reviewer must check each one in a browser before approving.
 const POLICE_COOPERATE = {
-  name: 'Nigeria Police advice to cooperate with kidnappers (Tribune)',
+  name: 'Police tell Nigerians to cooperate with kidnappers for their safety (Tribune)',
   url: 'https://tribuneonlineng.com/cooperate-with-kidnappers-for-your-safety-police-tell-nigerians',
 };
-const POLICE_NEWS = {
-  name: 'Nigeria Police Force news (npf.gov.ng)',
-  url: 'https://www.npf.gov.ng/news/details/579',
-};
 const POLICE_ROBBERY = {
-  name: 'Nigeria Police on armed criminals (Channels TV)',
+  name: 'Police spokesperson on cooperating with armed criminals (Channels TV)',
   url: 'https://www.channelstv.com/?p=415927',
 };
 const FRSC_CRASH = {
-  name: 'FRSC advice for crash witnesses (Business Post)',
+  name: 'FRSC advice for people who witness a road crash (Business Post)',
   url: 'https://businesspost.ng/auto/road-accident-scene-witness/',
 };
 const IFRC_PAPE = {
-  name: 'IFRC Public awareness and public education for disaster risk reduction',
+  name: 'IFRC public awareness and education guide, fire and smoke section',
   url: 'https://www.ifrc.org/sites/default/files/PAPE-2.0-English.pdf',
 };
 const FFS_FIRE = {
-  name: 'Federal Fire Service advice during a fire (Leadership)',
+  name: 'Federal Fire Service Controller General on what to do in a fire (Leadership)',
   url: 'https://leadership.ng/federal-fire-service-urges-households-to-prioritise-safety-at-ramadan',
 };
 
@@ -49,12 +46,11 @@ export const EMERGENCY_GUIDANCE: readonly GuidanceCardData[] = [
     title: 'If you are being taken or held',
     steps: [
       'Stay as calm as you can and do what they tell you.',
-      'Do not try a quick escape that you have not planned. It can be too risky.',
-      'If you can do it without being seen, call 112.',
-      'If you can do it without being seen, swipe SOS to alert your contacts.',
+      'If you can do it without being seen or heard, call 112.',
+      'Only if no one can see or hear you, swipe SOS. Your phone will vibrate and light up.',
     ],
     avoid: ['Do not fight or struggle with them.'],
-    sources: [POLICE_COOPERATE, POLICE_NEWS],
+    sources: [POLICE_COOPERATE],
     status: 'draft',
     reviewer: null,
     reviewedOn: null,
@@ -82,7 +78,7 @@ export const EMERGENCY_GUIDANCE: readonly GuidanceCardData[] = [
     title: 'At a road crash',
     steps: [
       'Stay calm and call 112. Say where you are, using road landmarks or your phone map.',
-      'If you have a vehicle, switch off its engine and turn on the hazard lights.',
+      'If you stopped to help, park out of the way, switch off the engine and turn on hazard lights.',
       'If you stopped to help and have a warning triangle, put it behind the crash.',
       'Keep a hurt person still. Talk to them softly.',
       'Let trained helpers treat the injuries. Do what the 112 operator tells you.',
