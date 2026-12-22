@@ -67,6 +67,12 @@
       "expo-router",
       "expo-secure-store",
       [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "Allow SAFEN to use Face ID to open your private Mike records."
+        }
+      ],
+      [
         "expo-location",
         {
           "locationAlwaysAndWhenInUsePermission": "Allow SAFEN to use your location to share it during emergencies.",

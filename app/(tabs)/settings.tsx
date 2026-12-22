@@ -22,6 +22,11 @@ import { SettingsRow } from '../../src/components/settings/SettingsRow';
 import { useAlertContext } from '../../src/context/AlertContext';
 import { BroadcastScopeModal } from '../../src/components/BroadcastScopeModal';
 import { SCOPE_OPTIONS } from '../../src/utils/broadcastScope';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { mikeRecords } from '../../src/lib/mikeRecord';
+import { mikeSession } from '../../src/lib/mikeSession';
+import { consentKey } from '../../src/components/mike/ConsentScreen';
+import { ASSISTANT_NAME } from '../../src/constants/mike';
 
 export default function SettingsScreen() {
   const { colors, isDark, toggleTheme } = useTheme();
@@ -141,11 +146,24 @@ export default function SettingsScreen() {
       return;
     }
     
+    // The account is gone: close any open chat first so it cannot save a new copy, then wipe
+    // the private records and the chat consent on this phone.
+    const userId = session?.user?.id;
+    if (userId) {
+      mikeSession.close();
+      try {
+        await mikeRecords.removeAll(userId);
+      } catch {
+        // the records stay encrypted on this phone; the account deletion still goes through
+      }
+      await AsyncStorage.removeItem(consentKey(userId)).catch(() => undefined);
+    }
+
     if (firebaseAuth) await signOut(firebaseAuth);
     setDeleting(false);
     setDeleteModalVisible(false);
     router.replace('/auth');
-  }, [triggerHaptic]);
+  }, [triggerHaptic, session?.user?.id]);
 
   const openLink = React.useCallback(async (url: string) => {
     try {
@@ -360,6 +378,15 @@ export default function SettingsScreen() {
           <Text style={styles.sectionLabel}>SUPPORT & ABOUT</Text>
           <View style={styles.card}>
 
+            <SettingsRow
+              icon="lock-closed-outline"
+              title={`${ASSISTANT_NAME} records`}
+              subtitle="Private chats saved on this phone"
+              colors={colors}
+              onPress={() => router.push('/mike-records')}
+              rightContent={<Ionicons name="chevron-forward" size={16} color={colors.text.secondary} />}
+            />
+            <View style={styles.divider} />
             <SettingsRow
               icon="share-social-outline"
               title="Share SAFEN"
