@@ -236,6 +236,29 @@ describe('Mike records screen', () => {
     expect(auth).toHaveBeenCalledTimes(1);
   });
 
+  it('locks if the app leaves while the records are being read, and drops what was read', async () => {
+    let release!: (v: { records: MikeRecord[]; unreadable: string[] }) => void;
+    list.mockReturnValueOnce(new Promise((r) => { release = r; }));
+    await renderRecords();
+    await waitFor(() => expect(list).toHaveBeenCalled());
+    auth.mockReturnValueOnce(new Promise(() => {}));
+    await act(async () => appStateHandler!('background'));
+    await act(async () => release({ records: [rec()], unreadable: [] }));
+    await act(async () => appStateHandler!('active'));
+    expect(screen.queryByLabelText('View chat')).toBeNull();
+    expect(screen.queryByText(/secret/)).toBeNull();
+    expect(auth).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows the empty state after Delete all from the locked state', async () => {
+    auth.mockResolvedValueOnce({ success: false });
+    await renderRecords();
+    await fireEvent.press(await screen.findByLabelText('Delete all'));
+    await pressAlert('Delete all');
+    expect(await screen.findByText('No saved chats.')).toBeTruthy();
+    expect(screen.queryByLabelText('Unlock')).toBeNull();
+  });
+
   it('hides an open export dialog when the screen locks, and a late press shares nothing', async () => {
     const share = jest.spyOn(Share, 'share').mockResolvedValue({ action: 'sharedAction' });
     await renderRecords();

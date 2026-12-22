@@ -41,7 +41,8 @@ export default function MikeRecordsScreen() {
 
   // Each unlock attempt and each lock gets a new number; a result from an older one is dropped.
   const attempt = useRef(0);
-  const authenticating = useRef(false);
+  const authenticating = useRef(false); // an unlock is running (prompt or read)
+  const prompting = useRef(false); // only while the system's prompt is on screen
   // Set only when the app really left the foreground; only then does coming back prompt again.
   const leftApp = useRef(false);
   const statusRef = useRef<Status>('checking');
@@ -58,6 +59,7 @@ export default function MikeRecordsScreen() {
 
   const lock = useCallback(() => {
     attempt.current += 1;
+    authenticating.current = false; // an unlock still reading is dropped; a new one may start
     clearContents();
     customAlertRef.current?.hide(); // a dialog still open may hold a decrypted chat
     setBoth('locked');
@@ -77,10 +79,16 @@ export default function MikeRecordsScreen() {
         setBoth('no_lock'); // nothing is read; Delete all still works
         return;
       }
-      const result = await LocalAuthentication.authenticateAsync({
-        promptMessage: `Open your private ${ASSISTANT_NAME} records`,
-        disableDeviceFallback: false, // the passcode works without biometrics
-      });
+      prompting.current = true;
+      let result;
+      try {
+        result = await LocalAuthentication.authenticateAsync({
+          promptMessage: `Open your private ${ASSISTANT_NAME} records`,
+          disableDeviceFallback: false, // the passcode works without biometrics
+        });
+      } finally {
+        prompting.current = false;
+      }
       if (mine !== attempt.current) return;
       if (!result.success) {
         setBoth('locked');
@@ -94,7 +102,7 @@ export default function MikeRecordsScreen() {
     } catch {
       if (mine === attempt.current) setBoth('locked');
     } finally {
-      authenticating.current = false;
+      if (mine === attempt.current) authenticating.current = false;
     }
   }, [userId, clearContents, setBoth]);
 
@@ -103,7 +111,7 @@ export default function MikeRecordsScreen() {
     const sub = AppState.addEventListener('change', (next) => {
       // The system's own prompt can pause the app (iOS inactive, Android 10 and older background)
       // while it is open; that is not leaving the app.
-      if (authenticating.current) return;
+      if (prompting.current) return;
       if (next !== 'active') {
         // 'inactive' (app switcher, a pulled-down shade) hides the chats but only 'background'
         // prompts again on return, so a cancelled prompt cannot loop.
@@ -135,6 +143,7 @@ export default function MikeRecordsScreen() {
               mikeSession.close(); // otherwise an open chat would save a new copy right after
               await mikeRecords.removeAll(userId);
               clearContents();
+              if (statusRef.current === 'locked') setBoth('open'); // nothing is left to show
               showToast({ title: 'All saved chats deleted' });
             } catch {
               customAlert('Error', "Couldn't delete the records. Please try again.");
@@ -143,7 +152,7 @@ export default function MikeRecordsScreen() {
         },
       ],
     );
-  }, [userId, clearContents, triggerHaptic]);
+  }, [userId, clearContents, setBoth, triggerHaptic]);
 
   const confirmDeleteOne = useCallback(
     (id: string) => {
