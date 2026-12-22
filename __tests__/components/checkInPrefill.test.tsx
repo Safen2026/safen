@@ -52,6 +52,7 @@ jest.mock('../../src/components/WelcomeCard', () => ({ WelcomeCard: () => null }
 jest.mock('../../src/components/SOSButton', () => ({ SOSButton: () => null }));
 jest.mock('../../src/components/SafetyNetworkRow', () => ({ SafetyNetworkRow: () => null }));
 jest.mock('../../src/components/QuickActions', () => ({ QuickActions: () => null }));
+jest.mock('../../src/components/mike/MikeHomeCard', () => () => null);
 jest.mock('../../src/components/ProtectionStatusCard', () => ({ ProtectionStatusCard: () => null }));
 jest.mock('../../src/components/LocationCard', () => ({ LocationCard: () => null }));
 jest.mock('../../src/components/PermissionWarningBanner', () => ({ PermissionWarningBanner: () => null }));

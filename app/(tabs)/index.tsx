@@ -15,6 +15,7 @@ import { ProtectionStatusCard }  from '../../src/components/ProtectionStatusCard
 import { LocationCard }          from '../../src/components/LocationCard';
 import { PermissionWarningBanner } from '../../src/components/PermissionWarningBanner';
 import { CommunityAlertBanner } from '../../src/components/CommunityAlertBanner';
+import MikeHomeCard from '../../src/components/mike/MikeHomeCard';
 import { isStampFresh, onPrefill, takePrefillWithStamp, toCheckInForm, type PrefillStamp } from '../../src/lib/prefill';
 import { customAlert } from '../../src/utils/customAlert';
 import { showToast } from '../../src/utils/toast';
@@ -167,6 +168,9 @@ export default function HomeScreen() {
 
         {/* 2. SOS — always above the fold, always accessible */}
         <SOSButton />
+
+        {/* 2a. Mike — the AI assistant, or quick help while the chat is off */}
+        <MikeHomeCard />
 
         {/* 3. Quick Actions — Security, Medical, Fire */}
         <QuickActions />

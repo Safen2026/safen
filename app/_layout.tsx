@@ -140,6 +140,8 @@ function RootNavigator({ loading, session }: { loading: boolean; session: Sessio
             <Stack.Screen name="feed/index" options={{ headerShown: false }} />
             <Stack.Screen name="medical-profile" />
             <Stack.Screen name="safety-guidelines" />
+            {/* A plain stack screen, never a modal: an SOS opened from it must show on top. Swiping back is off so the chat only ends from X or Android back. */}
+            <Stack.Screen name="mike" options={{ gestureEnabled: false }} />
             <Stack.Screen name="community-alert/[alertId]" options={{ headerShown: false }} />
           </Stack>
         </View>

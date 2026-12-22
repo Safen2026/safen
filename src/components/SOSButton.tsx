@@ -29,7 +29,12 @@ const SWIPE_RANGE  = CARD_WIDTH - THUMB_SIZE - PADDING * 2;
 const TRIGGER_AT   = SWIPE_RANGE * 0.72;
 // ────────────────────────────────────────────────────────────────────────────
 
-export const SOSButton = React.memo(() => {
+interface SOSButtonProps {
+  /** The audience pill and its picker. Mike's SOS sheet states the audience itself and shows none. */
+  showAudience?: boolean;
+}
+
+export const SOSButton = React.memo(({ showAudience = true }: SOSButtonProps) => {
   const {
     loading,
     activeAlert,
@@ -305,7 +310,7 @@ export const SOSButton = React.memo(() => {
       </Animated.View>
 
       {/* Layer 2: Ambient Broadcast Audience Pill */}
-      {!isActivated && (
+      {showAudience && !isActivated && (
         <TouchableOpacity
           style={[
             styles.ambientPill,
@@ -335,12 +340,14 @@ export const SOSButton = React.memo(() => {
         </TouchableOpacity>
       )}
 
-      <BroadcastScopeModal
-        visible={showScopeModal}
-        currentScope={broadcastScope}
-        onSelect={setBroadcastScope}
-        onClose={handleCloseScopeModal}
-      />
+      {showAudience && (
+        <BroadcastScopeModal
+          visible={showScopeModal}
+          currentScope={broadcastScope}
+          onSelect={setBroadcastScope}
+          onClose={handleCloseScopeModal}
+        />
+      )}
     </View>
   );
 });
