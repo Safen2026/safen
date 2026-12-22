@@ -15,7 +15,7 @@ jest.setTimeout(30000);
 let mockFocused = true;
 let mockMedia: { uri: string }[] = [];
 let mockLocation: unknown = null;
-let mockAddress = '';
+let mockAddress = 'Fetching location...'; // what the real hook starts with
 let mockLoading = false;
 const mockSubmitReport = jest.fn();
 const mockClearMedia = jest.fn();
@@ -113,7 +113,7 @@ beforeEach(() => {
   mockFocused = true;
   mockMedia = [];
   mockLocation = null;
-  mockAddress = '';
+  mockAddress = 'Fetching location...';
   mockLoading = false;
 });
 
@@ -132,15 +132,26 @@ describe('report prefill', () => {
     expect(shown()).toEqual({ type: 'missing_person', details: MISSING.details, lastSeenAt: MISSING.lastSeenAt, police: MISSING.policeReference });
   });
 
-  it('leaves last seen and police reference empty when Mike gave none, or a time that is not a date', async () => {
+  it('leaves last seen and police reference empty when Mike gave none', async () => {
     setPrefill('report', { ...MISSING, lastSeenAt: null, policeReference: null });
     await render(<ReportScreen />);
     await goToStep3();
     expect(shown()).toMatchObject({ lastSeenAt: null, police: '' });
-    clearPrefills();
+  });
+
+  it('leaves last seen empty when the time is not a date', async () => {
     setPrefill('report', { ...MISSING, lastSeenAt: 'tomorrow-ish' });
-    await act(async () => {});
-    expect(shown()).toMatchObject({ lastSeenAt: null });
+    await render(<ReportScreen />);
+    await goToStep3();
+    expect(shown()).toMatchObject({ type: 'missing_person', lastSeenAt: null });
+  });
+
+  it('applies to a fresh form with the location hook\'s placeholder address, without asking', async () => {
+    mockAddress = 'Fetching location...';
+    setPrefill('report', MISSING);
+    await render(<ReportScreen />);
+    expect(customAlert).not.toHaveBeenCalled();
+    expect(screen.getByTestId('type').props.children).toBe('missing_person');
   });
 
   it('opens when the prefill arrives while the screen is already open', async () => {

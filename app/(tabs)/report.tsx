@@ -183,7 +183,7 @@ export default function ReportScreen() {
       setPoliceReference(value.policeReference ?? '');
     };
     const started =
-      step > 1 || !!location || !!address.trim() || mediaFiles.length > 0 || !!detailsText.trim() ||
+      step > 1 || !!location || mediaFiles.length > 0 || !!detailsText.trim() ||
       !!locationDetails.trim() || !!policeReference.trim() || !!lastSeenAt;
     if (loading || recording) {
       showToast({ title: 'Finish this form first, then ask Mike again.', icon: 'information-circle' });
@@ -204,6 +204,7 @@ export default function ReportScreen() {
           style: 'destructive',
           onPress: () => {
             if (isStampFresh(stamp)) apply();
+            else showToast({ title: 'That suggestion expired. Ask Mike again.', icon: 'information-circle' });
           },
         },
       ]
