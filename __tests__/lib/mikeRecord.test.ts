@@ -172,7 +172,7 @@ describe('record store', () => {
     expect(store.size).toBe(0);
   });
 
-  it('purges undecryptable files by age only when there is no usable key', async () => {
+  it('purges undecryptable files by file age, with or without a usable key', async () => {
     const { deps, store, keys, mtimes } = memoryDeps();
     const s = createRecordStore(deps);
     const now = 1_800_000_000_000;
@@ -180,13 +180,35 @@ describe('record store', () => {
     await s.save(U_A, rec('b', { updatedAt: now }));
     await s.save(U_A, rec('c', { updatedAt: now }));
     const p = (id: string) => [...store.keys()].find((k) => k.endsWith(`${id}.bin`))!;
-    mtimes.set(p('a'), now - 40 * DAY);
+    for (const id of ['a', 'b']) {
+      const bytes = store.get(p(id))!.slice();
+      bytes[40] ^= 1;
+      store.set(p(id), bytes);
+    }
+    const old = p('a');
+    mtimes.set(old, now - 40 * DAY);
     mtimes.set(p('b'), now - 5 * DAY);
-    // c has no modification time: it is kept
-    expect(await s.purgeExpired(U_A, now)).toBe(0); // usable key: nothing unreadable is purged
-    keys.delete(U_A);
+    mtimes.set(p('c'), now - 40 * DAY); // readable: governed by updatedAt, not file age
     expect(await s.purgeExpired(U_A, now)).toBe(1);
-    expect((await s.list(U_A)).unreadable).toEqual(['b', 'c']);
+    expect((await s.list(U_A)).unreadable).toEqual(['b']);
+    expect((await s.list(U_A)).records.map((r) => r.id)).toEqual(['c']);
+    // key gone: the same rule
+    mtimes.set(p('b'), now - 31 * DAY);
+    keys.delete(U_A);
+    expect(await s.purgeExpired(U_A, now)).toBe(2); // b (now 31 days) and c (40 days) both unreadable
+    expect((await s.list(U_A)).unreadable).toEqual([]);
+  });
+
+  it('keeps an undecryptable file whose age is unknown', async () => {
+    const { deps, store } = memoryDeps();
+    const s = createRecordStore(deps);
+    await s.save(U_A, rec('a'));
+    const path = [...store.keys()][0];
+    const bytes = store.get(path)!.slice();
+    bytes[40] ^= 1;
+    store.set(path, bytes);
+    expect(await s.purgeExpired(U_A, 1_900_000_000_000)).toBe(0);
+    expect((await s.list(U_A)).unreadable).toEqual(['a']);
   });
 
   it('removeAll waits for a save in flight', async () => {

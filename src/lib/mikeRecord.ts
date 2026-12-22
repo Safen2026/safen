@@ -204,9 +204,8 @@ export function createRecordStore(deps: RecordDeps) {
     },
 
     /**
-     * Deletes unkept records last updated over 30 days ago. Files that cannot be opened are
-     * left for the user, except when there is no usable key at all: then they go once the
-     * file itself is over 30 days old (kept if its age is unknown).
+     * Deletes unkept records last updated over 30 days ago. A file that cannot be opened with
+     * the current key goes once the file itself is over 30 days old (kept if its age is unknown).
      */
     async purgeExpired(userId: string, now: number): Promise<number> {
       const { records, unreadable } = await readAll(userId);
@@ -217,7 +216,7 @@ export function createRecordStore(deps: RecordDeps) {
           removed += 1;
         }
       }
-      if (unreadable.length > 0 && !(await usableKey(userId)) && deps.files.modifiedAt) {
+      if (unreadable.length > 0 && deps.files.modifiedAt) {
         for (const id of unreadable) {
           const at = await deps.files.modifiedAt(pathOf(userId, id));
           if (at !== null && now - at > RETENTION_MS) {

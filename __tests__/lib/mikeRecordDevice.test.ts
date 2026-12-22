@@ -88,7 +88,8 @@ jest.mock('expo-crypto', () => ({
 }));
 
 const U = '11111111-aaaa-4bbb-8ccc-000000000001';
-const fsMock = (FileSystem as unknown as { __fs: Map<string, unknown> }).__fs;
+const U2 = '33333333-aaaa-4bbb-8ccc-000000000003';
+const fsMock = (FileSystem as unknown as { __fs: Map<string, { bytes: Uint8Array; mtime: number }> }).__fs;
 const secure = SecureStore as unknown as { __m: Map<string, string>; setItemAsync: jest.Mock };
 
 const rec = (n: number, over: Partial<MikeRecord> = {}): MikeRecord => ({
@@ -123,7 +124,7 @@ describe('real adapters on a faithful mock', () => {
     const live = [...fsMock.keys()].find((k) => k.endsWith('s-3.bin'))!;
     const f = fsMock.get(live);
     fsMock.delete(live);
-    fsMock.set(live + '.old', f);
+    fsMock.set(live + '.old', f!);
     expect((await mikeRecords.list(U)).records.map((r) => r.id)).toContain('s-3');
     await mikeRecords.save(U, rec(21, { id: 's-3' }));
     expect((await mikeRecords.list(U)).records.find((r) => r.id === 's-3')!.updatedAt).toBe(21);
@@ -139,5 +140,15 @@ describe('real adapters on a faithful mock', () => {
     const out = await mikeRecords.list(U);
     expect(out.records.map((r) => r.id)).toContain('s-4');
     expect(out.unreadable.length).toBeGreaterThan(0); // the earlier files can no longer be opened
+  });
+
+  it('purges an undecryptable file once its modification time is over 30 days old', async () => {
+    await mikeRecords.save(U2, rec(1, { id: 's-9', updatedAt: Date.now() }));
+    const path = [...fsMock.keys()].find((k) => k.endsWith('s-9.bin'))!;
+    fsMock.get(path)!.bytes[40] ^= 1;
+    expect(await mikeRecords.purgeExpired(U2, Date.now())).toBe(0);
+    fsMock.get(path)!.mtime = Date.now() - 31 * 24 * 60 * 60 * 1000;
+    expect(await mikeRecords.purgeExpired(U2, Date.now())).toBe(1);
+    expect(fsMock.has(path)).toBe(false);
   });
 });
