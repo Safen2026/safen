@@ -141,6 +141,9 @@ export async function chat(
     response = unavailableResponse();
   } finally {
     clearTimeout(timer);
+    // settle()'s deadline can win before the timer above fires: abort anyway, so a call
+    // still running is never left going after the reply.
+    controller.abort();
   }
   // `unavailable` is the one outcome the daily count skips, so it does not use up a message.
   response = { ...response, remaining: outcome === "unavailable" ? claim.remaining + 1 : claim.remaining };
