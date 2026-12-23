@@ -1,7 +1,7 @@
-import React from 'react';
+import React, { useCallback, useRef } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useMikeAccess } from '../../hooks/useMikeAccess';
 import { ASSISTANT_NAME } from '../../constants/mike';
 import MikeRobot from './MikeRobot';
@@ -15,11 +15,19 @@ export default function MikeHomeCard() {
   const access = useMikeAccess();
   const chat = access === 'chat';
   const cta = chat ? `Chat with ${ASSISTANT_NAME}` : 'Quick help';
+  // A fast double tap would push two Mike screens; one press per visit to Home.
+  const opening = useRef(false);
+  useFocusEffect(useCallback(() => { opening.current = false; }, []));
+  const open = useCallback(() => {
+    if (opening.current) return;
+    opening.current = true;
+    router.push('/mike');
+  }, [router]);
 
   return (
     <TouchableOpacity
       style={styles.card}
-      onPress={() => router.push('/mike')}
+      onPress={open}
       activeOpacity={0.85}
       accessibilityRole="button"
       accessibilityLabel={

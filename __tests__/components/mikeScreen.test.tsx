@@ -378,6 +378,21 @@ describe('the Home card', () => {
     await fireEvent.press(screen.getByRole('button'));
     expect(mockRouter.push).toHaveBeenCalledWith('/mike');
   });
+
+  it('a double tap opens one Mike screen, and it opens again after Home is focused again', async () => {
+    const view = await render(<MikeHomeCard />);
+    await screen.findByText(`Chat with ${ASSISTANT_NAME}`);
+    await fireEvent.press(screen.getByRole('button'));
+    await fireEvent.press(screen.getByRole('button'));
+    expect(mockRouter.push).toHaveBeenCalledTimes(1);
+    // Leave Home and come back.
+    mockFocused = false;
+    await view.rerender(<MikeHomeCard />);
+    mockFocused = true;
+    await view.rerender(<MikeHomeCard />);
+    await fireEvent.press(screen.getByRole('button'));
+    expect(mockRouter.push).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe('the message box', () => {
