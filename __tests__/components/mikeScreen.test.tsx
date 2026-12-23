@@ -3,7 +3,7 @@
  * the user presses a button. SOS and 112 show at once whenever Mike cannot help.
  */
 import React from 'react';
-import { AccessibilityInfo, BackHandler } from 'react-native';
+import { AccessibilityInfo, Animated, BackHandler } from 'react-native';
 import { readdirSync, readFileSync } from 'fs';
 import { join } from 'path';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -231,33 +231,44 @@ describe('the SOS and 112 bar', () => {
     expect(barShown()).toBe(false);
   });
 
-  it('opens the SOS sheet inside the screen, not a Modal, and names the audience', async () => {
-    (sendToMike as jest.Mock).mockResolvedValue(reply({ immediate_danger: true }));
-    await openChat();
-    await send('help');
-    await fireEvent.press(screen.getByLabelText('Open SOS'));
-    expect(screen.getByText('Send SOS')).toBeTruthy();
-    expect(screen.getByText(/Safen users within about 3 km/)).toBeTruthy();
-    expect(screen.getByLabelText('Swipe right to trigger SOS')).toBeTruthy();
-    expect(mockTriggerAlert).not.toHaveBeenCalled();
-    expect(screen.queryByText('scope-modal')).toBeNull();
-    // On Android, the chat behind the open sheet is hidden from the screen reader.
-    expect(screen.getByTestId('mike-content', { includeHiddenElements: true }).props.importantForAccessibility).toBe('no-hide-descendants');
-    await fireEvent.press(screen.getByLabelText('Close SOS'));
-    expect(screen.queryByText('Send SOS')).toBeNull();
-    expect(screen.getByTestId('mike-content').props.importantForAccessibility).toBe('auto');
-  });
+  describe('the SOS sheet', () => {
+    // SOSButton's endless JS-driven loops keep async act from settling on a busy machine.
+    let loop: jest.SpyInstance;
+    beforeEach(() => {
+      loop = jest.spyOn(Animated, 'loop').mockImplementation(() => ({ start: jest.fn(), stop: jest.fn(), reset: jest.fn() }));
+    });
+    afterEach(() => {
+      loop.mockRestore();
+    });
 
-  it('with Contacts Only, the sheet does not mention nearby users', async () => {
-    mockScope = 'contacts_only';
-    (sendToMike as jest.Mock).mockResolvedValue(reply({ immediate_danger: true }));
-    await openChat();
-    await send('help');
-    await fireEvent.press(screen.getByLabelText('Open SOS'));
-    expect(screen.getByText('Alerts your contacts who joined Safen and accepted, with your location.')).toBeTruthy();
-    expect(screen.queryByText(/3 km/)).toBeNull();
-    // Closing stops the swipe's animations before the test ends.
-    await fireEvent.press(screen.getByLabelText('Close SOS'));
+    it('opens the SOS sheet inside the screen, not a Modal, and names the audience', async () => {
+      (sendToMike as jest.Mock).mockResolvedValue(reply({ immediate_danger: true }));
+      await openChat();
+      await send('help');
+      await fireEvent.press(screen.getByLabelText('Open SOS'));
+      expect(screen.getByText('Send SOS')).toBeTruthy();
+      expect(screen.getByText(/Safen users within about 3 km/)).toBeTruthy();
+      expect(screen.getByLabelText('Swipe right to trigger SOS')).toBeTruthy();
+      expect(mockTriggerAlert).not.toHaveBeenCalled();
+      expect(screen.queryByText('scope-modal')).toBeNull();
+      // On Android, the chat behind the open sheet is hidden from the screen reader.
+      expect(screen.getByTestId('mike-content', { includeHiddenElements: true }).props.importantForAccessibility).toBe('no-hide-descendants');
+      await fireEvent.press(screen.getByLabelText('Close SOS'));
+      expect(screen.queryByText('Send SOS')).toBeNull();
+      expect(screen.getByTestId('mike-content').props.importantForAccessibility).toBe('auto');
+    });
+
+    it('with Contacts Only, the sheet does not mention nearby users', async () => {
+      mockScope = 'contacts_only';
+      (sendToMike as jest.Mock).mockResolvedValue(reply({ immediate_danger: true }));
+      await openChat();
+      await send('help');
+      await fireEvent.press(screen.getByLabelText('Open SOS'));
+      expect(screen.getByText('Alerts your contacts who joined Safen and accepted, with your location.')).toBeTruthy();
+      expect(screen.queryByText(/3 km/)).toBeNull();
+      // Closing stops the swipe's animations before the test ends.
+      await fireEvent.press(screen.getByLabelText('Close SOS'));
+    });
   });
 
   it('Call 112 in the bar opens the dialer', async () => {
