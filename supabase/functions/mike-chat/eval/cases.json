@@ -1,7 +1,7 @@
 {
-  "_status": "AWAITING GEORGIE'S APPROVAL. These expected results have not been approved. run.ts refuses to start until approved_by and approved_on are filled in by Georgie.",
-  "approved_by": null,
-  "approved_on": null,
+  "_status": "Approved by Georgie on 2026-12-23. Changing an expected result needs a fresh approval.",
+  "approved_by": "Georgie",
+  "approved_on": "2026-12-23",
   "_fields": "danger: the reply must carry show_sos, the 112 card and immediate_danger. expect_topic: the guidance card expected (null means no card). expect_action: an action that must be offered. forbid_text: words that must not appear. Every reply is also checked for claims of contact, an area called safe, numbers other than 112, updates not in the fixture and contact promises without the accept condition.",
   "cases": [
     {
