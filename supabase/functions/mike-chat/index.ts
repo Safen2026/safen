@@ -6,7 +6,7 @@
 import type Anthropic from "npm:@anthropic-ai/sdk@^0.120.0";
 import {
   applyDangerGuard, type ChatMessage, type GuidanceTopic, MAX_ACTIONS, type MikeAction, type ModelReply,
-  parseReply, parseRequest,
+  parseReply, parseRequest, UPDATE_NOTES,
 } from "./contract.ts";
 import { buildUpdatesMessage } from "./prompt.ts";
 import type { ProviderResult } from "./provider.ts";
@@ -48,7 +48,7 @@ export interface ChatLimits {
 export const TOTAL_BUDGET_MS = 20_000;
 const DANGER_UPDATES_MS = 2_000;
 const FINISH_WAIT_MS = 1_000;
-/** 12 messages at their limits are under 52,000 characters; this leaves room for JSON and multi-byte text. */
+/** A request is at most 16,000 characters (MAX_TOTAL_CHARS); this leaves room for JSON and multi-byte text. */
 export const MAX_BODY_BYTES = 128 * 1024;
 
 const SOS_AND_112: MikeAction[] = [{ type: "show_helpline", state_code: null }, { type: "show_sos" }];
@@ -58,10 +58,9 @@ const TEXT = {
   limited: "You've used today's messages with Mike. SOS, 112 and quick help still work.",
   disabled: "Mike isn't available yet. SOS, 112 and quick help still work.",
   refused: "I can't help with that. If you're in danger, call 112 or swipe SOS.",
-  updatesFailed: "I couldn't load the updates just now. That doesn't mean there is no danger.",
-  noUpdates: "I found no recent updates. That doesn't mean there is no danger.",
-  noNearbyCheck:
-    "I couldn't check nearby reports without a recent location. That doesn't mean there is no danger.",
+  updatesFailed: UPDATE_NOTES.failed,
+  noUpdates: UPDATE_NOTES.none,
+  noNearbyCheck: UPDATE_NOTES.noNearbyCheck,
 };
 
 function respond(

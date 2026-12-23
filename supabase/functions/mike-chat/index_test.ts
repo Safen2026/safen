@@ -411,7 +411,12 @@ Deno.test("the handler returns 401 without a valid user, and does nothing else",
 Deno.test("the handler returns 400 for a bad body, and never reaches access or the model", async () => {
   const { d, base } = reqDeps();
   for (const body of ["not json", { messages: [] }, { messages: [{ role: "assistant", text: "x" }] },
-    { messages: [{ role: "user", text: "x".repeat(1001) }] }]) {
+    { messages: [{ role: "user", text: "x".repeat(1001) }] },
+    { messages: [{ role: "assistant", text: "x".repeat(2200) }, { role: "user", text: "hi" }] },
+    {
+      messages: Array.from({ length: 12 }, (_, i) =>
+        i % 2 === 0 ? { role: "assistant", text: "a".repeat(1700) } : { role: "user", text: "u".repeat(1000) }),
+    }]) {
     const res = await handleRequest(req(body), d);
     assertEquals(res.status, 400);
   }

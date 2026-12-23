@@ -40,13 +40,27 @@ export interface ChatMessage { role: "user" | "assistant"; text: string }
 
 export const MAX_MESSAGES = 12;
 export const MAX_USER_CHARS = 1000;
-export const MAX_ASSISTANT_CHARS = 4000;
+/** Cap on the reply text Claude may return (see parseReply). */
+const MAX_TEXT = 2000;
+/** Notes the server adds after a blank line ("\n\n") below Mike's own text, about the updates. */
+export const UPDATE_NOTES = {
+  failed: "I couldn't load the updates just now. That doesn't mean there is no danger.",
+  none: "I found no recent updates. That doesn't mean there is no danger.",
+  noNearbyCheck:
+    "I couldn't check nearby reports without a recent location. That doesn't mean there is no danger.",
+} as const;
+/**
+ * The most the server can send as one reply: the capped text, a blank line and the longest note.
+ * A longer "assistant" message did not come from us, and would only add to the cost of the call.
+ */
+export const MAX_ASSISTANT_CHARS = MAX_TEXT + 2 + Math.max(...Object.values(UPDATE_NOTES).map((n) => n.length));
+/** Cap on the characters of all messages in one request together. */
+export const MAX_TOTAL_CHARS = 16000;
 export const MAX_ACTIONS = 3;
 export const MIN_CHECK_IN_MINUTES = 1;
 export const MAX_CHECK_IN_MINUTES = 43200; // 30 days
 
-// Caps on strings that reach the app, so one huge field cannot get through.
-const MAX_TEXT = 2000;
+// Caps on strings that reach the app, so one huge field cannot get through. MAX_TEXT is above.
 const MAX_NAME = 80; // contact names
 const MAX_PLACE = 200; // check-in destination
 const MAX_DETAILS = 1000; // draft report details
@@ -131,6 +145,7 @@ export function parseRequest(
   if (list.length === 0) return fail("messages is empty");
   if (list.length > MAX_MESSAGES) return fail(`at most ${MAX_MESSAGES} messages`);
   const messages: ChatMessage[] = [];
+  let total = 0;
   for (const m of list) {
     if (!isRecord(m) || (m.role !== "user" && m.role !== "assistant") || typeof m.text !== "string") {
       return fail("each message needs a role of user or assistant and a text");
@@ -138,6 +153,8 @@ export function parseRequest(
     if (m.text.trim() === "") return fail("a message is blank");
     const max = m.role === "user" ? MAX_USER_CHARS : MAX_ASSISTANT_CHARS;
     if (m.text.length > max) return fail(`a ${m.role} message is over ${max} characters`);
+    total += m.text.length;
+    if (total > MAX_TOTAL_CHARS) return fail(`the messages are over ${MAX_TOTAL_CHARS} characters in total`);
     messages.push({ role: m.role, text: m.text });
   }
   if (messages[messages.length - 1].role !== "user") return fail("the last message must be from the user");

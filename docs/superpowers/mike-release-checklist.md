@@ -120,4 +120,6 @@ Do these on the new build, on real phones.
 
 ## 9. `mike_mode = 'on'`
 
+- [ ] Consider a global daily spend ceiling for Mike (across all users) before `on`. Today each person is
+      limited to 40 messages a day and each request to 16,000 characters, but nothing caps the total.
 - [ ] Set `mike_mode` to `on` only after every item above is ticked.

@@ -1,7 +1,7 @@
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import {
-  applyDangerGuard, type MikeAction, type ModelReply, parseReply, parseRequest, REPLY_SCHEMA,
-  STATE_CODES,
+  applyDangerGuard, MAX_ASSISTANT_CHARS, MAX_TOTAL_CHARS, type MikeAction, type ModelReply, parseReply,
+  parseRequest, REPLY_SCHEMA, STATE_CODES, UPDATE_NOTES,
 } from "./contract.ts";
 
 // ── helpers ──────────────────────────────────────────────────────────────────
@@ -48,7 +48,7 @@ Deno.test("parseRequest rejects bad bodies", () => {
   bad({ messages: [{ role: "user", text: 5 }] });
   bad({ messages: [{ role: "user", text: "a" }, { role: "assistant", text: "b" }] });
   bad({ messages: [{ role: "user", text: "x".repeat(1001) }] });
-  bad({ messages: [{ role: "assistant", text: "x".repeat(4001) }, { role: "user", text: "ok" }] });
+  bad({ messages: [{ role: "assistant", text: "x".repeat(MAX_ASSISTANT_CHARS + 1) }, { role: "user", text: "ok" }] });
 });
 
 Deno.test("parseRequest accepts the limits exactly", () => {
@@ -56,9 +56,34 @@ Deno.test("parseRequest accepts the limits exactly", () => {
   assertEquals(parseRequest({ messages: twelve }).ok, true);
   assertEquals(parseRequest({ messages: [{ role: "user", text: "x".repeat(1000) }] }).ok, true);
   assertEquals(
-    parseRequest({ messages: [{ role: "assistant", text: "x".repeat(4000) }, { role: "user", text: "k" }] }).ok,
+    parseRequest({ messages: [{ role: "assistant", text: "x".repeat(MAX_ASSISTANT_CHARS) }, { role: "user", text: "k" }] }).ok,
     true,
   );
+});
+
+Deno.test("an assistant message may be as long as the most the server sends, and no longer", () => {
+  // The longest reply text the server can return: the capped text, a blank line and the longest note.
+  const longest = Math.max(...Object.values(UPDATE_NOTES).map((n) => n.length));
+  assertEquals(MAX_ASSISTANT_CHARS, 2000 + 2 + longest);
+  assert(MAX_ASSISTANT_CHARS < 2200);
+  // A capped reply really is 2000 characters, so the room above is needed.
+  assertEquals(parseReply(reply({ text: "y".repeat(5000) }), "")!.text.length, 2000);
+  const sent = `${"y".repeat(2000)}\n\n${UPDATE_NOTES.noNearbyCheck}`;
+  assertEquals(parseRequest({ messages: [{ role: "assistant", text: sent }, { role: "user", text: "k" }] }).ok, true);
+});
+
+Deno.test("parseRequest caps the characters of the whole request", () => {
+  assertEquals(MAX_TOTAL_CHARS, 16000);
+  // 12 messages, each within its own limit: 6 x 1000 user + 6 x 1700 assistant = 16,200.
+  const over = Array.from({ length: 12 }, (_, i) =>
+    i % 2 === 0 ? { role: "assistant", text: "a".repeat(1700) } : { role: "user", text: "u".repeat(1000) }
+  );
+  const r = parseRequest({ messages: over });
+  assertEquals(r.ok, false);
+  assertEquals(r.ok ? "" : r.error, "the messages are over 16000 characters in total");
+  // Exactly at the cap is fine.
+  const at = over.map((m, i) => i === 0 ? { ...m, text: "a".repeat(1500) } : m);
+  assertEquals(parseRequest({ messages: at }).ok, true);
 });
 
 // ── parseReply: shape ────────────────────────────────────────────────────────
