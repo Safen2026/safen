@@ -4,6 +4,7 @@
 // Nothing here may return or log coordinates, a user id or a reporter's identity.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { scrubNumbers, typedNumbers } from "./phoneNumbers.ts";
 
 /**
  * One feed item as shapeUpdates reads it. News comes from news_items (published_at, source_name
@@ -68,6 +69,12 @@ const PER_QUERY_LIMIT = 10;
 const NEWS_COLUMNS =
   "id,headline,summary,category,severity,published_at,state_code,lga_code,is_national,source_name,source_url";
 
+/** Nobody typed any number, so every phone number and emergency code is marked. */
+const NO_TYPED_NUMBERS = typedNumbers("");
+
+/** A community report is a user's own words: a number in it may be anyone's, so it is not passed on. */
+const withoutNumbers = (text: string) => scrubNumbers(text, NO_TYPED_NUMBERS, "mark");
+
 function httpsOnly(link: string | null): string | null {
   return link !== null && /^https:\/\/[^\/\s]/i.test(link) ? link : null;
 }
@@ -101,8 +108,12 @@ export function shapeUpdates(rows: UpdateRow[], area: AreaInfo, now: Date): Upda
     }
     seen.add(r.id);
 
+    const community = r.kind === "community";
     const item: UpdateItem = {
-      id: r.id, kind: r.kind, headline: r.headline, summary: r.summary, category: r.category,
+      id: r.id, kind: r.kind,
+      headline: community ? withoutNumbers(r.headline) : r.headline,
+      summary: community ? withoutNumbers(r.summary) : r.summary,
+      category: r.category,
       severity: r.severity, occurred_at: r.occurred_at, source_label: r.source_label,
       source_url: r.kind === "news" ? httpsOnly(r.source_url) : null, scope,
     };

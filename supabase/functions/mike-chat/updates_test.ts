@@ -123,6 +123,22 @@ Deno.test("community rows are nearby, keep source_label, and ignore the 7-day ne
   assertEquals(r.local.map((i) => [i.scope, i.kind, i.source_label]), [["nearby", "community", "Confirmed by 6 reports"]]);
 });
 
+Deno.test("phone numbers in a community report become [number removed]; other numbers stay", () => {
+  const r = shapeUpdates([
+    community({
+      id: "c1", headline: "Robbery at the junction, call 0803 123 4567",
+      summary: "Ring +2348031234567 or 199 for help. 3 people hurt, 2 km away",
+    }),
+  ], AREA, NOW);
+  assertEquals(r.local[0].headline, "Robbery at the junction, call [number removed]");
+  assertEquals(r.local[0].summary, "Ring [number removed] or [number removed] for help. 3 people hurt, 2 km away");
+});
+
+Deno.test("news text is left as the newsroom wrote it", () => {
+  const r = shapeUpdates([news({ id: "n1", summary: "Police: call 0803 123 4567" })], AREA, NOW);
+  assertEquals(r.local[0].summary, "Police: call 0803 123 4567");
+});
+
 Deno.test("source_url keeps only https links with a host", () => {
   const r = shapeUpdates([
     news({ id: "a", source_url: "https://example.com/x" }),
