@@ -178,6 +178,14 @@ describe('formatDurationVerbose', () => {
 
 // ─── formatArrivalDeadline ───────────────────────────────────────────────────
 describe('formatArrivalDeadline', () => {
+  // A fixed noon, so "30 minutes from now" is always today, whatever time the suite runs.
+  beforeEach(() => {
+    jest.useFakeTimers({ now: new Date(2026, 5, 15, 12, 0, 0) });
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
   it('returns just a time string (HH:MM) for a deadline 30 minutes from now', () => {
     const result = formatArrivalDeadline(30);
     // The result should match a time pattern, not include a date prefix
