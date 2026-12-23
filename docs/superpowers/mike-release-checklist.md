@@ -78,6 +78,10 @@ production build.
       messages within 30 days and does not train on them by default, but it can keep messages flagged
       for policy violations for up to two years. Someone qualified checks the wording against
       Nigeria's data protection law.
+- [ ] Georgie accepts that the encrypted Mike records may be included in iCloud and Android backups.
+      expo-file-system 19 cannot exclude a folder from backup, so the files can travel; a backed-up copy
+      cannot be read without the key, which stays on the phone (`WHEN_UNLOCKED_THIS_DEVICE_ONLY`). If
+      that is not acceptable, excluding the folder needs a native change in a later build.
 
 ## 5. Migration, then `check-report-quality`, then `mike-chat` deployed
 
@@ -89,6 +93,8 @@ production build.
 ## 6. New build
 
 - [ ] `app.json` version is `1.1.0` (`npm run check:mike-release` checks this as well).
+- [ ] Before the iOS submission, Georgie confirms that `ITSAppUsesNonExemptEncryption: false` in
+      `app.json` still applies. Mike's encryption only protects data stored on the phone.
 - [ ] Ship 1.1.0 as a new native build for Android and iOS. **Never publish it as an over-the-air update
       to 1.0.0.** Mike adds native modules, and `runtimeVersion` follows the app version.
 
@@ -116,6 +122,12 @@ Do these on the new build, on real phones.
 
 ## 8. `mike_mode = 'testers'`
 
+- [ ] Before `testers`: `claim_mike_message` should raise an error when the `app_settings` row is missing
+      or `p_user` is null. Today a missing row leaves the limit null, so the message is allowed with no
+      daily limit (deferred from Task 2).
+- [ ] On the review list (pre-existing, not part of Mike, and not to be fixed in this work): the missed
+      check-in notification "Contacts Have Been Alerted" (`src/hooks/useSafeCheckIn.ts:99`) is a false
+      claim. It is scheduled on the phone and fires whether or not anyone was alerted (spec section 16).
 - [ ] Set `mike_mode` to `testers`. Watch usage, cost and failures, and collect testers' feedback.
 
 ## 9. `mike_mode = 'on'`
