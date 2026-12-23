@@ -48,7 +48,7 @@ export interface ChatLimits {
 export const TOTAL_BUDGET_MS = 20_000;
 const DANGER_UPDATES_MS = 2_000;
 const FINISH_WAIT_MS = 1_000;
-/** A request is at most 16,000 characters (MAX_TOTAL_CHARS); this leaves room for JSON and multi-byte text. */
+/** A request is at most MAX_TOTAL_CHARS characters (about 19,000); this leaves room for JSON and multi-byte text. */
 export const MAX_BODY_BYTES = 128 * 1024;
 
 const SOS_AND_112: MikeAction[] = [{ type: "show_helpline", state_code: null }, { type: "show_sos" }];

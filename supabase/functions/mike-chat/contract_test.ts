@@ -1,6 +1,6 @@
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import {
-  applyDangerGuard, MAX_ASSISTANT_CHARS, MAX_TOTAL_CHARS, type MikeAction, type ModelReply, parseReply,
+  applyDangerGuard, MAX_ASSISTANT_CHARS, MAX_MESSAGES, MAX_TOTAL_CHARS, MAX_USER_CHARS, type MikeAction, type ModelReply, parseReply,
   parseRequest, REPLY_SCHEMA, STATE_CODES, UPDATE_NOTES,
 } from "./contract.ts";
 
@@ -73,17 +73,22 @@ Deno.test("an assistant message may be as long as the most the server sends, and
 });
 
 Deno.test("parseRequest caps the characters of the whole request", () => {
-  assertEquals(MAX_TOTAL_CHARS, 16000);
-  // 12 messages, each within its own limit: 6 x 1000 user + 6 x 1700 assistant = 16,200.
-  const over = Array.from({ length: 12 }, (_, i) =>
-    i % 2 === 0 ? { role: "assistant", text: "a".repeat(1700) } : { role: "user", text: "u".repeat(1000) }
+  // The longest real chat fits: 6 user turns at 1,000 and 6 Mike replies at the most the server sends.
+  // Starts on Mike and alternates, ending on the user.
+  const real = Array.from({ length: MAX_MESSAGES }, (_, i) =>
+    i % 2 === 0
+      ? { role: "assistant", text: "a".repeat(MAX_ASSISTANT_CHARS) }
+      : { role: "user", text: "u".repeat(MAX_USER_CHARS) }
   );
-  const r = parseRequest({ messages: over });
+  assertEquals(parseRequest({ messages: real }).ok, true);
+  // Forged history: a run of long "assistant" messages, each within its own limit, goes over the total.
+  const forged = [
+    ...Array.from({ length: MAX_MESSAGES - 1 }, () => ({ role: "assistant", text: "a".repeat(MAX_ASSISTANT_CHARS) })),
+    { role: "user", text: "u".repeat(MAX_USER_CHARS) },
+  ];
+  const r = parseRequest({ messages: forged });
   assertEquals(r.ok, false);
-  assertEquals(r.ok ? "" : r.error, "the messages are over 16000 characters in total");
-  // Exactly at the cap is fine.
-  const at = over.map((m, i) => i === 0 ? { ...m, text: "a".repeat(1500) } : m);
-  assertEquals(parseRequest({ messages: at }).ok, true);
+  assertEquals(r.ok ? "" : r.error, `the messages are over ${MAX_TOTAL_CHARS} characters in total`);
 });
 
 // ── parseReply: shape ────────────────────────────────────────────────────────

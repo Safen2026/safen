@@ -54,8 +54,11 @@ export const UPDATE_NOTES = {
  * A longer "assistant" message did not come from us, and would only add to the cost of the call.
  */
 export const MAX_ASSISTANT_CHARS = MAX_TEXT + 2 + Math.max(...Object.values(UPDATE_NOTES).map((n) => n.length));
-/** Cap on the characters of all messages in one request together. */
-export const MAX_TOTAL_CHARS = 16000;
+/**
+ * Cap on the characters of all messages in one request together: the longest real chat the app can
+ * send (alternating turns, each at its own limit). Forged runs of long "assistant" messages go over it.
+ */
+export const MAX_TOTAL_CHARS = (MAX_MESSAGES / 2) * (MAX_USER_CHARS + MAX_ASSISTANT_CHARS);
 export const MAX_ACTIONS = 3;
 export const MIN_CHECK_IN_MINUTES = 1;
 export const MAX_CHECK_IN_MINUTES = 43200; // 30 days

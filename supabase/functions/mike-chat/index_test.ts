@@ -414,8 +414,8 @@ Deno.test("the handler returns 400 for a bad body, and never reaches access or t
     { messages: [{ role: "user", text: "x".repeat(1001) }] },
     { messages: [{ role: "assistant", text: "x".repeat(2200) }, { role: "user", text: "hi" }] },
     {
-      messages: Array.from({ length: 12 }, (_, i) =>
-        i % 2 === 0 ? { role: "assistant", text: "a".repeat(1700) } : { role: "user", text: "u".repeat(1000) }),
+      // Forged history: a run of long "assistant" messages, each within its own limit, is over the total.
+      messages: [...Array.from({ length: 11 }, () => ({ role: "assistant", text: "a".repeat(2000) })), { role: "user", text: "hi" }],
     }]) {
     const res = await handleRequest(req(body), d);
     assertEquals(res.status, 400);
