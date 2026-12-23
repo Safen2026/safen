@@ -80,8 +80,10 @@ export default function ContactsScreen() {
   const handleShareStart = useCallback(async (durationMinutes: number) => {
     if (!shareTripContact) return;
     setShowShareModal(false);
+    // A new share replaces the current one, so its contact is told it stopped.
+    if (isShareActive) await stopSharing(false);
     await startSharing(shareTripContact.contactUserId, shareTripContact.name, durationMinutes);
-  }, [shareTripContact, startSharing]);
+  }, [shareTripContact, startSharing, isShareActive, stopSharing]);
   const handleStopSharing = useCallback(() => stopSharing(false), [stopSharing]);
 
   const [deleteModal, setDeleteModal] = useState<{ visible: boolean; contact: Contact | null }>({
@@ -193,14 +195,29 @@ export default function ContactsScreen() {
       showToast({ title: 'Choose who to share your trip with', icon: 'information-circle' });
       return;
     }
-    setShareTripContact({
-      id: match.id,
-      contactUserId: match.contact_user_id as string,
-      name: match.name,
-      avatarUrl: match.avatar_url,
-    });
-    setShowShareModal(true);
-  }, [pendingShare, countKnown, isFocused, showShareModal, contacts]);
+    const open = () => {
+      setShareTripContact({
+        id: match.id,
+        contactUserId: match.contact_user_id as string,
+        name: match.name,
+        avatarUrl: match.avatar_url,
+      });
+      setShowShareModal(true);
+    };
+    if (!isShareActive) {
+      open();
+      return;
+    }
+    // Declining does nothing: the current share goes on as it is.
+    customAlert(
+      "You're already sharing your trip",
+      `You're sharing your trip with ${shareSession?.contactName ?? 'a contact'}. Sharing again stops that share first. Nothing changes unless you choose how long to share on the next screen.`,
+      [
+        { text: 'Keep current share', style: 'cancel' },
+        { text: 'Stop and share again', onPress: open },
+      ]
+    );
+  }, [pendingShare, countKnown, isFocused, showShareModal, contacts, isShareActive, shareSession?.contactName]);
 
   const openEditSheet = useCallback((contact: Contact) => {
     setSelectedContact(null);

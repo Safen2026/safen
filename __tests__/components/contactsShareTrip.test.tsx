@@ -7,6 +7,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import ContactsScreen from '../../app/(tabs)/contacts';
 import { clearPrefills, setPrefill } from '../../src/lib/prefill';
 import { showToast } from '../../src/utils/toast';
+import { customAlert } from '../../src/utils/customAlert';
 
 jest.setTimeout(30000);
 
@@ -19,6 +20,8 @@ let mockLoading = false;
 let mockFocused = true;
 const mockFetchContacts = jest.fn();
 const mockStartSharing = jest.fn();
+const mockStopSharing = jest.fn();
+let mockShareActive = false;
 const mockRouter = { setParams: jest.fn(), push: jest.fn() };
 
 jest.mock('expo-router', () => ({
@@ -32,8 +35,9 @@ jest.mock('../../src/hooks/useContacts', () => ({
 }));
 jest.mock('../../src/hooks/useShareLiveTrip', () => ({
   useShareLiveTrip: () => ({
-    session: null, remainingStr: '', isActive: false, isStarting: false, isEnding: false,
-    startSharing: mockStartSharing, stopSharing: jest.fn(), extendSharing: jest.fn(),
+    session: mockShareActive ? { contactName: 'Bola Eze' } : null, remainingStr: '', isActive: mockShareActive,
+    isStarting: false, isEnding: false,
+    startSharing: mockStartSharing, stopSharing: mockStopSharing, extendSharing: jest.fn(),
   }),
 }));
 jest.mock('../../src/components/ShareTripModal', () => {
@@ -77,7 +81,17 @@ beforeEach(() => {
   mockContacts = [person('1', 'Ada Obi'), person('2', 'Bola Eze')];
   mockLoading = false;
   mockFocused = true;
+  mockShareActive = false;
+  mockStopSharing.mockResolvedValue(undefined);
+  mockStartSharing.mockResolvedValue(undefined);
 });
+
+/** Presses a button of the last alert by its text. */
+async function pressAlert(text: string) {
+  const calls = (customAlert as jest.Mock).mock.calls;
+  const buttons = calls[calls.length - 1][2] as { text: string; onPress?: () => void }[];
+  await act(async () => { await buttons.find((b) => b.text === text)!.onPress?.(); });
+}
 
 describe('trip share prefill', () => {
   it('opens the share sheet for the one matching contact, and starts nothing', async () => {
@@ -146,5 +160,36 @@ describe('trip share prefill', () => {
     await render(<ContactsScreen />);
     expect(screen.queryByTestId('share')).toBeNull();
     expect(showToast).not.toHaveBeenCalled();
+  });
+
+  describe('while a trip is already being shared', () => {
+    beforeEach(() => { mockShareActive = true; });
+
+    it('asks first, and keeping the current share changes nothing', async () => {
+      setPrefill('shareTrip', { contactName: 'ada' });
+      await render(<ContactsScreen />);
+      expect(screen.queryByTestId('share')).toBeNull();
+      expect(customAlert).toHaveBeenCalledWith(
+        "You're already sharing your trip",
+        expect.any(String),
+        [expect.objectContaining({ text: 'Keep current share', style: 'cancel' }), expect.objectContaining({ text: 'Stop and share again' })],
+      );
+      await pressAlert('Keep current share');
+      expect(screen.queryByTestId('share')).toBeNull();
+      expect(mockStopSharing).not.toHaveBeenCalled();
+      expect(mockStartSharing).not.toHaveBeenCalled();
+    });
+
+    it('"Stop and share again" opens the sheet; the old share stops only when the new one starts', async () => {
+      setPrefill('shareTrip', { contactName: 'ada' });
+      await render(<ContactsScreen />);
+      await pressAlert('Stop and share again');
+      expect(JSON.parse(screen.getByTestId('share').props.children as string).name).toBe('Ada Obi');
+      expect(mockStopSharing).not.toHaveBeenCalled();
+      await fireEvent.press(screen.getByLabelText('Start sharing'));
+      expect(mockStopSharing).toHaveBeenCalledWith(false);
+      expect(mockStartSharing).toHaveBeenCalledWith('u-1', 'Ada Obi', 30);
+      expect(mockStopSharing.mock.invocationCallOrder[0]).toBeLessThan(mockStartSharing.mock.invocationCallOrder[0]);
+    });
   });
 });
