@@ -78,7 +78,7 @@ production build.
       messages within 30 days and does not train on them by default, but it can keep messages flagged
       for policy violations for up to two years. Someone qualified checks the wording against
       Nigeria's data protection law.
-- [ ] Georgie accepts that the encrypted Mike records may be included in iCloud and Android backups.
+- [ ] Georgie accepts that the encrypted Mike records may be included in iCloud backups and Android device-to-device transfer (Android cloud backup is already off).
       expo-file-system 19 cannot exclude a folder from backup, so the files can travel; a backed-up copy
       cannot be read without the key, which stays on the phone (`WHEN_UNLOCKED_THIS_DEVICE_ONLY`). If
       that is not acceptable, excluding the folder needs a native change in a later build.

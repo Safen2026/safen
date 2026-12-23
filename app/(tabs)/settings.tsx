@@ -173,7 +173,7 @@ export default function SettingsScreen() {
       await AsyncStorage.removeItem(consentKey(userId)).catch(() => undefined);
     }
 
-    if (firebaseAuth) await signOut(firebaseAuth);
+    if (firebaseAuth) await signOut(firebaseAuth).catch(() => {});
     // The Supabase session belongs to a deleted user; a failed sign-out still leaves for sign-in.
     await supabase.auth.signOut().catch(() => {});
     setDeleting(false);
