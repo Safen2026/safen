@@ -139,14 +139,22 @@ export default function SettingsScreen() {
     setDeleting(true);
     triggerHaptic();
     
-    const { error } = await supabase.rpc('delete_user');
-    
-    if (error) {
-      setDeleting(false);
-      customAlert('Error', error.message || 'Could not delete your account.');
+    // Nothing on this phone is removed unless the account is really gone.
+    let deleted = false;
+    try {
+      const { error } = await supabase.rpc('delete_user');
+      if (error) {
+        customAlert('Error', error.message || 'Could not delete your account.');
+        return;
+      }
+      deleted = true;
+    } catch {
+      customAlert('Error', 'Could not delete your account.');
       return;
+    } finally {
+      if (!deleted) setDeleting(false);
     }
-    
+
     // The account is gone: close any open chat first so it cannot save a new copy, then wipe
     // the private records and the chat consent on this phone.
     const userId = session?.user?.id;
@@ -166,6 +174,8 @@ export default function SettingsScreen() {
     }
 
     if (firebaseAuth) await signOut(firebaseAuth);
+    // The Supabase session belongs to a deleted user; a failed sign-out still leaves for sign-in.
+    await supabase.auth.signOut().catch(() => {});
     setDeleting(false);
     setDeleteModalVisible(false);
     router.replace('/auth');

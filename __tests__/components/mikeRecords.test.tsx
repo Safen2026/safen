@@ -320,6 +320,7 @@ describe('Settings', () => {
     );
 
   beforeEach(() => {
+    (supabase.auth.signOut as jest.Mock).mockResolvedValue({ error: null });
     (supabase.from as jest.Mock).mockReturnValue({
       select: () => ({ eq: () => ({ single: () => Promise.resolve({ data: null, error: new Error('x') }) }) }),
     });
@@ -368,6 +369,41 @@ describe('Settings', () => {
     await deleteAccount();
     await waitFor(() => expect(removeAll).toHaveBeenCalledTimes(2));
     expect(alertMock).not.toHaveBeenCalled();
+  });
+
+  it('signs out of Supabase after the wipe, then leaves for sign-in, then warns', async () => {
+    rpc.mockResolvedValue({ error: null });
+    removeAll.mockRejectedValue(new Error('disk'));
+    const signOut = (supabase.auth.signOut as jest.Mock).mockResolvedValue({ error: null });
+    await deleteAccount();
+    await waitFor(() => expect(alertMock).toHaveBeenCalledWith('Private chats still on this phone', expect.any(String)));
+    expect(signOut).toHaveBeenCalledTimes(1);
+    expect(removeAll.mock.invocationCallOrder[1]).toBeLessThan(signOut.mock.invocationCallOrder[0]);
+    expect(signOut.mock.invocationCallOrder[0]).toBeLessThan(mockRouter.replace.mock.invocationCallOrder[0]);
+    expect(mockRouter.replace).toHaveBeenCalledWith('/auth');
+    expect(mockRouter.replace.mock.invocationCallOrder[0]).toBeLessThan(alertMock.mock.invocationCallOrder[0]);
+  });
+
+  it('still leaves for sign-in when the Supabase sign-out fails', async () => {
+    rpc.mockResolvedValue({ error: null });
+    (supabase.auth.signOut as jest.Mock).mockRejectedValue(new Error('offline'));
+    await deleteAccount();
+    await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith('/auth'));
+    expect(alertMock).not.toHaveBeenCalled();
+  });
+
+  it('removes nothing and tells the user when delete_user rejects', async () => {
+    await AsyncStorage.setItem(CONSENT_KEY, 'yes');
+    rpc.mockRejectedValue(new Error('network'));
+    const close = jest.spyOn(mikeSession, 'close').mockClear();
+    await deleteAccount();
+    await waitFor(() => expect(alertMock).toHaveBeenCalledWith('Error', 'Could not delete your account.'));
+    expect(screen.getByText('Delete Forever')).toBeTruthy(); // the button is usable again
+    expect(removeAll).not.toHaveBeenCalled();
+    expect(close).not.toHaveBeenCalled();
+    expect(supabase.auth.signOut).not.toHaveBeenCalled();
+    expect(mockRouter.replace).not.toHaveBeenCalled();
+    expect(await AsyncStorage.getItem(CONSENT_KEY)).toBe('yes');
   });
 
   it('removes nothing when delete_user fails', async () => {
