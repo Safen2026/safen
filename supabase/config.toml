@@ -60,3 +60,9 @@ enabled = true
 verify_jwt = false
 import_map = "./functions/deno.json"
 entrypoint = "./functions/notify-news/index.ts"
+
+[functions.send-weekly-tip]
+enabled = true
+verify_jwt = false
+import_map = "./functions/deno.json"
+entrypoint = "./functions/send-weekly-tip/index.ts"

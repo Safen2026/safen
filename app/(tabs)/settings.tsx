@@ -365,9 +365,9 @@ export default function SettingsScreen() {
             />
             <View style={styles.divider} />
             <SettingsRow
-              icon="newspaper-outline"
-              title="Daily Safety Updates"
-              subtitle="One local briefing at 7:00 AM daily"
+              icon="calendar-outline"
+              title="Weekly Safety Tips"
+              subtitle="One safety reminder every Monday at 7:00 AM"
               colors={colors}
               rightContent={
                 <Switch
@@ -375,7 +375,7 @@ export default function SettingsScreen() {
                   disabled={!pushEnabled}
                   onValueChange={handleToggleNewsPush}
                   trackColor={{ true: '#00875A' }}
-                  accessibilityLabel="Toggle daily safety update notifications"
+                  accessibilityLabel="Toggle weekly safety tip notifications"
                 />
               }
             />

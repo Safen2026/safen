@@ -34,12 +34,25 @@ if (!isExpoGo && Notifications) {
   });
 }
 
+const SCREEN_ROUTES = {
+  home: '/(tabs)',
+  contacts: '/(tabs)/contacts',
+  report: '/(tabs)/report',
+  updates: '/(tabs)/updates',
+  helplines: '/(tabs)/helplines',
+  'medical-profile': '/medical-profile',
+} as const;
+
 function handleNotificationRoute(data: Record<string, unknown> | undefined) {
   if (!data) return;
-  if (data.screen === 'updates' || data.type === 'safety_update') {
+  if (data.type === 'safety_update') {
     router.push('/(tabs)/updates');
-  } else if (data.screen === 'medical-profile') {
-    router.push('/medical-profile');
+    return;
+  }
+  const screen = typeof data.screen === 'string' ? data.screen : '';
+  const target = SCREEN_ROUTES[screen as keyof typeof SCREEN_ROUTES];
+  if (target) {
+    router.push(target);
   }
 }
 
