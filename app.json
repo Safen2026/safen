@@ -109,7 +109,37 @@
           }
         }
       ],
-      "@react-native-firebase/auth"
+      "@react-native-firebase/auth",
+      [
+        "react-native-android-widget",
+        {
+          "widgets": [
+            {
+              "name": "SafenSosSmall",
+              "label": "SAFEN SOS",
+              "description": "Compact quick-access card to open SAFEN SOS in one tap.",
+              "minWidth": "140dp",
+              "minHeight": "140dp",
+              "targetCellWidth": 2,
+              "targetCellHeight": 2,
+              "resizeMode": "horizontal|vertical",
+              "widgetCategory": "home_screen"
+            },
+            {
+              "name": "SafenStatusMedium",
+              "label": "SAFEN Safety Hub",
+              "description": "Shows protection status with quick access to SOS, Contacts, Updates, and Report.",
+              "minWidth": "250dp",
+              "minHeight": "110dp",
+              "targetCellWidth": 4,
+              "targetCellHeight": 2,
+              "resizeMode": "horizontal|vertical",
+              "widgetCategory": "home_screen"
+            }
+          ]
+        }
+      ],
+      "@bacons/apple-targets"
     ],
     "extra": {
       "router": {},
