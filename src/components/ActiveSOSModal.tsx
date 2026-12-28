@@ -61,6 +61,11 @@ export const ActiveSOSModal = React.memo(({
 
   const [loadingCancel, setLoadingCancel] = useState(false);
   const [showCancelModal, setShowCancelModal] = useState(false);
+  const cancelInFlightRef = useRef(false);
+  const activeAlertIdRef = useRef(alertId);
+  const visibleRef = useRef(visible);
+  activeAlertIdRef.current = alertId;
+  visibleRef.current = visible;
 
   const handleEscalate = useCallback(async () => {
     const success = await escalateToCommunity();
@@ -176,36 +181,45 @@ export const ActiveSOSModal = React.memo(({
   }, []);
 
   const handleConfirmCancel = useCallback(async () => {
+    if (cancelInFlightRef.current) return;
+    cancelInFlightRef.current = true;
+    const requestedAlertId = activeAlertIdRef.current;
     setLoadingCancel(true);
-    if (onSignedOutCancel) {
-      setShowCancelModal(false);
-      await onSignedOutCancel();
-      setLoadingCancel(false);
-      return;
-    }
-
-    // Require device biometrics or passcode before stopping recording or cancelling SOS
-    const auth = await confirmDeviceOwner('Confirm your identity to cancel SOS');
-    if (!auth.ok) {
-      setLoadingCancel(false);
-      if (auth.reason === 'error') {
-        customAlert('Verification Unavailable', 'Could not verify your device lock. Please try again.');
+    try {
+      if (onSignedOutCancel) {
+        setShowCancelModal(false);
+        await onSignedOutCancel();
+        return;
       }
-      return;
-    }
 
-    stopRecording();
+      // Require device biometrics or passcode before stopping recording or cancelling SOS
+      const auth = await confirmDeviceOwner('Confirm your identity to cancel SOS');
+      // Abort if the modal closed or switched to a different alert while prompting
+      if (!visibleRef.current || activeAlertIdRef.current !== requestedAlertId) {
+        return;
+      }
+      if (!auth.ok) {
+        if (auth.reason === 'error') {
+          customAlert('Verification Unavailable', 'Could not verify your device lock. Please try again.');
+        }
+        return;
+      }
 
-    // Give the camera a brief moment to flush the video to disk
-    await new Promise(r => setTimeout(r, 500));
+      stopRecording();
 
-    const cancelled = await onCancel();
-    setLoadingCancel(false);
+      // Give the camera a brief moment to flush the video to disk
+      await new Promise(r => setTimeout(r, 500));
 
-    if (!cancelled) {
-      customAlert('Error', 'Could not cancel SOS. Please try again.');
-    } else {
-      setShowCancelModal(false);
+      const cancelled = await onCancel();
+
+      if (!cancelled) {
+        customAlert('Error', 'Could not cancel SOS. Please try again.');
+      } else {
+        setShowCancelModal(false);
+      }
+    } finally {
+      cancelInFlightRef.current = false;
+      setLoadingCancel(false);
     }
   }, [onCancel, onSignedOutCancel, stopRecording]);
 

@@ -24,7 +24,7 @@ export async function confirmDeviceOwner(promptMessage: string): Promise<DeviceA
       disableDeviceFallback: false,
     });
 
-    if (result.success) {
+    if (result.success === true) {
       return { ok: true, reason: 'authenticated' };
     }
 

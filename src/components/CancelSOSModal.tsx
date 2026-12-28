@@ -20,7 +20,9 @@ export const CancelSOSModal = memo(function CancelSOSModal({ visible, loading, c
       transparent
       animationType="fade"
       statusBarTranslucent
-      onRequestClose={onKeepActive}
+      onRequestClose={() => {
+        if (!loading) onKeepActive();
+      }}
     >
       <View style={styles.modalOverlay}>
         <View style={styles.modalContent}>
