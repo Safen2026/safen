@@ -15,7 +15,7 @@ import { ProtectionStatusCard }  from '../../src/components/ProtectionStatusCard
 import { LocationCard }          from '../../src/components/LocationCard';
 import { PermissionWarningBanner } from '../../src/components/PermissionWarningBanner';
 import { CommunityAlertBanner } from '../../src/components/CommunityAlertBanner';
-import MikeHomeCard from '../../src/components/mike/MikeHomeCard';
+import MikeHomeCard, { MIKE_BUTTON_SIZE } from '../../src/components/mike/MikeHomeCard';
 import { isStampFresh, onPrefill, takePrefillWithStamp, toCheckInForm, type PrefillStamp } from '../../src/lib/prefill';
 import { customAlert } from '../../src/utils/customAlert';
 import { showToast } from '../../src/utils/toast';
@@ -169,9 +169,6 @@ export default function HomeScreen() {
         {/* 2. SOS — always above the fold, always accessible */}
         <SOSButton />
 
-        {/* 2a. Mike — the AI assistant, or quick help while the chat is off */}
-        <MikeHomeCard />
-
         {/* 3. Quick Actions — Security, Medical, Fire */}
         <QuickActions />
 
@@ -214,6 +211,9 @@ export default function HomeScreen() {
 
       </ScrollView>
 
+      {/* Mike — the AI assistant, or quick help while the chat is off. Floats bottom right. */}
+      <MikeHomeCard />
+
       {/* Full-Screen Safe Check-In Modal */}
       <SafeCheckInModal
         visible={checkInModalVisible}
@@ -231,7 +231,8 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   scrollContent: {
-    paddingBottom: 40,
+    // Room under the last card so Mike's floating button never covers it.
+    paddingBottom: 40 + MIKE_BUTTON_SIZE,
   },
   topRow: {
     flexDirection: 'row',

@@ -1,9 +1,9 @@
 /**
- * Mike's chat screen and the Home banner. Mike explains and prepares; nothing runs until
+ * Mike's chat screen and the Home button. Mike explains and prepares; nothing runs until
  * the user presses a button. SOS and 112 show at once whenever Mike cannot help.
  */
 import React from 'react';
-import { AccessibilityInfo, Animated, BackHandler } from 'react-native';
+import { AccessibilityInfo, Animated, BackHandler, StyleSheet } from 'react-native';
 import { readdirSync, readFileSync } from 'fs';
 import { join } from 'path';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -362,26 +362,35 @@ describe('when Mike cannot help, SOS, 112 and quick help show at once', () => {
   });
 });
 
-describe('the Home card', () => {
-  it('reads "Quick help" in quick_help mode', async () => {
+describe('the Home button', () => {
+  const CHAT_LABEL = `Chat with ${ASSISTANT_NAME}, your Safen AI assistant`;
+  const QUICK_HELP_LABEL = `Quick help from ${ASSISTANT_NAME}: safety steps, SOS and 112`;
+
+  it('is announced as quick help in quick_help mode', async () => {
     mockAccess = { data: false, error: null };
     await render(<MikeHomeCard />);
-    expect(await screen.findByText('Quick help')).toBeTruthy();
-    expect(screen.queryByText(`Chat with ${ASSISTANT_NAME}`)).toBeNull();
+    expect(await screen.findByLabelText(QUICK_HELP_LABEL)).toBeTruthy();
+    expect(screen.queryByLabelText(CHAT_LABEL)).toBeNull();
   });
 
-  it('reads "Chat with Mike" when the chat is on, and opens the screen', async () => {
+  it('is a round robot button with no text, announced as chat when the chat is on, and opens the screen', async () => {
     await render(<MikeHomeCard />);
-    expect(await screen.findByText(`Chat with ${ASSISTANT_NAME}`)).toBeTruthy();
-    expect(screen.getByText('Your SAFEN AI assistant.')).toBeTruthy();
-    expect(screen.getByText('Get help or safety tips.')).toBeTruthy();
+    expect(await screen.findByLabelText(CHAT_LABEL)).toBeTruthy();
+    expect(screen.getByTestId('mike-robot', { includeHiddenElements: true })).toBeTruthy();
+    expect(screen.queryByText(`Chat with ${ASSISTANT_NAME}`)).toBeNull();
     await fireEvent.press(screen.getByRole('button'));
     expect(mockRouter.push).toHaveBeenCalledWith('/mike');
   });
 
+  it('floats at the bottom right', async () => {
+    await render(<MikeHomeCard />);
+    const style = StyleSheet.flatten(screen.getByTestId('mike-button').props.style);
+    expect(style).toMatchObject({ position: 'absolute', right: 16, bottom: 16 });
+  });
+
   it('a double tap opens one Mike screen, and it opens again after Home is focused again', async () => {
     const view = await render(<MikeHomeCard />);
-    await screen.findByText(`Chat with ${ASSISTANT_NAME}`);
+    await screen.findByLabelText(CHAT_LABEL);
     await fireEvent.press(screen.getByRole('button'));
     await fireEvent.press(screen.getByRole('button'));
     expect(mockRouter.push).toHaveBeenCalledTimes(1);
