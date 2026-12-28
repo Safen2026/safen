@@ -19,6 +19,7 @@ import { cinematicScroll } from '../utils/scrollUtils';
 import { formatDuration } from '../utils/dateUtils';
 import { useTheme } from '../context/ThemeContext';
 import { CancelSOSModal } from './CancelSOSModal';
+import { confirmDeviceOwner, getSosCancelLockEnabled } from '../lib/deviceAuth';
 import { SOSFeed } from './SOSFeed';
 import { useAlertContext } from '../context/AlertContext';
 import { COMMUNITY_RADIUS_KM, type BroadcastScope } from '../utils/broadcastScope';
@@ -60,6 +61,18 @@ export const ActiveSOSModal = React.memo(({
 
   const [loadingCancel, setLoadingCancel] = useState(false);
   const [showCancelModal, setShowCancelModal] = useState(false);
+  const [requireCancelLock, setRequireCancelLock] = useState(true);
+  const cancelInFlightRef = useRef(false);
+  const activeAlertIdRef = useRef(alertId);
+  const visibleRef = useRef(visible);
+  activeAlertIdRef.current = alertId;
+  visibleRef.current = visible;
+
+  useEffect(() => {
+    if (showCancelModal) {
+      void getSosCancelLockEnabled().then(setRequireCancelLock);
+    }
+  }, [showCancelModal]);
 
   const handleEscalate = useCallback(async () => {
     const success = await escalateToCommunity();
@@ -175,25 +188,48 @@ export const ActiveSOSModal = React.memo(({
   }, []);
 
   const handleConfirmCancel = useCallback(async () => {
+    if (cancelInFlightRef.current) return;
+    cancelInFlightRef.current = true;
+    const requestedAlertId = activeAlertIdRef.current;
     setLoadingCancel(true);
-    if (onSignedOutCancel) {
-      setShowCancelModal(false);
-      await onSignedOutCancel();
+    try {
+      if (onSignedOutCancel) {
+        setShowCancelModal(false);
+        await onSignedOutCancel();
+        return;
+      }
+
+      // Require device biometrics or passcode when enabled in Settings
+      const lockEnabled = await getSosCancelLockEnabled();
+      if (lockEnabled) {
+        const auth = await confirmDeviceOwner('Confirm your identity to cancel SOS');
+        // Abort if the modal closed or switched to a different alert while prompting
+        if (!visibleRef.current || activeAlertIdRef.current !== requestedAlertId) {
+          return;
+        }
+        if (!auth.ok) {
+          if (auth.reason === 'error') {
+            customAlert('Verification Unavailable', 'Could not verify your device lock. Please try again.');
+          }
+          return;
+        }
+      }
+
+      stopRecording();
+
+      // Give the camera a brief moment to flush the video to disk
+      await new Promise(r => setTimeout(r, 500));
+
+      const cancelled = await onCancel();
+
+      if (!cancelled) {
+        customAlert('Error', 'Could not cancel SOS. Please try again.');
+      } else {
+        setShowCancelModal(false);
+      }
+    } finally {
+      cancelInFlightRef.current = false;
       setLoadingCancel(false);
-      return;
-    }
-    stopRecording();
-
-    // Give the camera a brief moment to flush the video to disk
-    await new Promise(r => setTimeout(r, 500));
-
-    const cancelled = await onCancel();
-    setLoadingCancel(false);
-
-    if (!cancelled) {
-      customAlert('Error', 'Could not cancel SOS. Please try again.');
-    } else {
-      setShowCancelModal(false);
     }
   }, [onCancel, onSignedOutCancel, stopRecording]);
 
@@ -412,7 +448,8 @@ export const ActiveSOSModal = React.memo(({
 
         <CancelSOSModal 
           visible={showCancelModal} 
-          loading={loadingCancel} 
+          loading={loadingCancel}
+          requireLock={requireCancelLock}
           colors={colors} 
           onKeepActive={handleCloseCancelModal} 
           onConfirmCancel={handleConfirmCancel} 

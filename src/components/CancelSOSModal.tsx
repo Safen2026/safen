@@ -6,12 +6,13 @@ import { ThemeColors } from '../constants/Theme';
 interface CancelSOSModalProps {
   visible: boolean;
   loading: boolean;
+  requireLock?: boolean;
   colors: ThemeColors;
   onKeepActive: () => void;
   onConfirmCancel: () => void;
 }
 
-export const CancelSOSModal = memo(function CancelSOSModal({ visible, loading, colors, onKeepActive, onConfirmCancel }: CancelSOSModalProps) {
+export const CancelSOSModal = memo(function CancelSOSModal({ visible, loading, requireLock = true, colors, onKeepActive, onConfirmCancel }: CancelSOSModalProps) {
   const styles = React.useMemo(() => getStyles(colors), [colors]);
 
   return (
@@ -20,7 +21,9 @@ export const CancelSOSModal = memo(function CancelSOSModal({ visible, loading, c
       transparent
       animationType="fade"
       statusBarTranslucent
-      onRequestClose={onKeepActive}
+      onRequestClose={() => {
+        if (!loading) onKeepActive();
+      }}
     >
       <View style={styles.modalOverlay}>
         <View style={styles.modalContent}>
@@ -31,7 +34,9 @@ export const CancelSOSModal = memo(function CancelSOSModal({ visible, loading, c
           <View style={styles.modalBody}>
             <Text style={styles.modalMessage}>Are you sure you want to cancel?</Text>
             <Text style={styles.modalWarning}>
-              This will stop recording and notify your contacts that you are safe.
+              {requireLock
+                ? 'This will stop recording and notify your contacts that you are safe. You will be asked to confirm with your device lock (Face ID, fingerprint, or PIN).'
+                : 'This will stop recording and notify your contacts that you are safe.'}
             </Text>
             <View style={styles.modalActions}>
               <TouchableOpacity 
