@@ -19,7 +19,7 @@ import { cinematicScroll } from '../utils/scrollUtils';
 import { formatDuration } from '../utils/dateUtils';
 import { useTheme } from '../context/ThemeContext';
 import { CancelSOSModal } from './CancelSOSModal';
-import { confirmDeviceOwner } from '../lib/deviceAuth';
+import { confirmDeviceOwner, getSosCancelLockEnabled } from '../lib/deviceAuth';
 import { SOSFeed } from './SOSFeed';
 import { useAlertContext } from '../context/AlertContext';
 import { COMMUNITY_RADIUS_KM, type BroadcastScope } from '../utils/broadcastScope';
@@ -61,11 +61,18 @@ export const ActiveSOSModal = React.memo(({
 
   const [loadingCancel, setLoadingCancel] = useState(false);
   const [showCancelModal, setShowCancelModal] = useState(false);
+  const [requireCancelLock, setRequireCancelLock] = useState(true);
   const cancelInFlightRef = useRef(false);
   const activeAlertIdRef = useRef(alertId);
   const visibleRef = useRef(visible);
   activeAlertIdRef.current = alertId;
   visibleRef.current = visible;
+
+  useEffect(() => {
+    if (showCancelModal) {
+      void getSosCancelLockEnabled().then(setRequireCancelLock);
+    }
+  }, [showCancelModal]);
 
   const handleEscalate = useCallback(async () => {
     const success = await escalateToCommunity();
@@ -192,17 +199,20 @@ export const ActiveSOSModal = React.memo(({
         return;
       }
 
-      // Require device biometrics or passcode before stopping recording or cancelling SOS
-      const auth = await confirmDeviceOwner('Confirm your identity to cancel SOS');
-      // Abort if the modal closed or switched to a different alert while prompting
-      if (!visibleRef.current || activeAlertIdRef.current !== requestedAlertId) {
-        return;
-      }
-      if (!auth.ok) {
-        if (auth.reason === 'error') {
-          customAlert('Verification Unavailable', 'Could not verify your device lock. Please try again.');
+      // Require device biometrics or passcode when enabled in Settings
+      const lockEnabled = await getSosCancelLockEnabled();
+      if (lockEnabled) {
+        const auth = await confirmDeviceOwner('Confirm your identity to cancel SOS');
+        // Abort if the modal closed or switched to a different alert while prompting
+        if (!visibleRef.current || activeAlertIdRef.current !== requestedAlertId) {
+          return;
         }
-        return;
+        if (!auth.ok) {
+          if (auth.reason === 'error') {
+            customAlert('Verification Unavailable', 'Could not verify your device lock. Please try again.');
+          }
+          return;
+        }
       }
 
       stopRecording();
@@ -438,7 +448,8 @@ export const ActiveSOSModal = React.memo(({
 
         <CancelSOSModal 
           visible={showCancelModal} 
-          loading={loadingCancel} 
+          loading={loadingCancel}
+          requireLock={requireCancelLock}
           colors={colors} 
           onKeepActive={handleCloseCancelModal} 
           onConfirmCancel={handleConfirmCancel} 

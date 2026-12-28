@@ -9,6 +9,11 @@ import { router } from 'expo-router';
 import { useTheme } from '../../src/context/ThemeContext';
 import type { ThemeColors } from '../../src/constants/Theme';
 import { useHaptics } from '../../src/context/HapticsContext';
+import {
+  confirmDeviceOwner,
+  getSosCancelLockEnabled,
+  setSosCancelLockEnabled,
+} from '../../src/lib/deviceAuth';
 import { supabase } from '../../src/lib/supabase';
 import { firebaseAuth } from '../../src/lib/firebase';
 import { signOut } from '@react-native-firebase/auth';
@@ -47,6 +52,7 @@ export default function SettingsScreen() {
 
   const [pushEnabled, setPushEnabled] = useState(true);
   const [newsPushEnabled, setNewsPushEnabled] = useState(true);
+  const [sosCancelLock, setSosCancelLock] = useState(true);
   const [pushModalVisible, setPushModalVisible] = useState(false);
   const { hapticsEnabled, toggleHaptics, triggerHaptic } = useHaptics();
   const fullName = session?.user?.user_metadata?.full_name || session?.user?.user_metadata?.first_name || 'User';
@@ -72,7 +78,29 @@ export default function SettingsScreen() {
       }
     }
     fetchPreferences();
+    void getSosCancelLockEnabled().then(setSosCancelLock);
   }, [session?.user?.id]);
+
+  const handleToggleSosCancelLock = React.useCallback(async (nextValue: boolean) => {
+    triggerHaptic();
+    // Require owner verification before disabling the protection
+    if (!nextValue) {
+      const auth = await confirmDeviceOwner('Confirm your identity to disable SOS cancel lock');
+      if (!auth.ok) {
+        if (auth.reason === 'error') {
+          customAlert('Verification Unavailable', 'Could not verify your device lock. Please try again.');
+        }
+        return;
+      }
+    }
+    setSosCancelLock(nextValue);
+    try {
+      await setSosCancelLockEnabled(nextValue);
+    } catch {
+      setSosCancelLock(!nextValue);
+      customAlert('Error', 'Could not update setting. Please try again.');
+    }
+  }, [triggerHaptic]);
 
   const updatePushPreference = React.useCallback(async (
     field: 'push_enabled' | 'news_push_enabled',
@@ -389,6 +417,21 @@ export default function SettingsScreen() {
                   value={hapticsEnabled} 
                   onValueChange={handleToggleHaptics} 
                   trackColor={{ true: '#00875A' }} 
+                />
+              }
+            />
+            <View style={styles.divider} />
+            <SettingsRow
+              icon="shield-checkmark-outline"
+              title="Lock to Cancel SOS"
+              subtitle="Require Face ID, fingerprint, or PIN to end SOS"
+              colors={colors}
+              rightContent={
+                <Switch
+                  value={sosCancelLock}
+                  onValueChange={handleToggleSosCancelLock}
+                  trackColor={{ true: '#00875A' }}
+                  accessibilityLabel="Toggle device lock requirement to cancel SOS"
                 />
               }
             />

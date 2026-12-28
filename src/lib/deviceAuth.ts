@@ -1,8 +1,31 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as LocalAuthentication from 'expo-local-authentication';
+
+export const SOS_CANCEL_LOCK_KEY = '@safen_sos_cancel_lock_enabled';
 
 export type DeviceAuthResult =
   | { ok: true; reason: 'authenticated' | 'no_lock_enrolled' }
   | { ok: false; reason: 'cancelled' | 'error' };
+
+/**
+ * Reads the user's "Lock to Cancel SOS" preference.
+ * Fails secure (defaults to `true`) when unset or if storage read fails.
+ */
+export async function getSosCancelLockEnabled(): Promise<boolean> {
+  try {
+    const raw = await AsyncStorage.getItem(SOS_CANCEL_LOCK_KEY);
+    return raw !== 'false';
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Persists the user's "Lock to Cancel SOS" preference on device.
+ */
+export async function setSosCancelLockEnabled(enabled: boolean): Promise<void> {
+  await AsyncStorage.setItem(SOS_CANCEL_LOCK_KEY, enabled ? 'true' : 'false');
+}
 
 /**
  * Verifies the device owner using biometrics (Face ID / fingerprint) or the

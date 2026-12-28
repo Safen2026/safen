@@ -29,6 +29,7 @@ let mockAuthChange: (event: string, session: unknown) => void;
 jest.mock('../../src/hooks/useAlert', () => ({ useAlert: jest.fn() }));
 jest.mock('../../src/lib/deviceAuth', () => ({
   confirmDeviceOwner: jest.fn().mockResolvedValue({ ok: true, reason: 'authenticated' }),
+  getSosCancelLockEnabled: jest.fn().mockResolvedValue(true),
 }));
 jest.mock('../../src/hooks/useEmergencyRecording', () => ({
   useEmergencyRecording: () => {
