@@ -9,6 +9,7 @@ import { tripEvents } from '../lib/events';
 import { supabase } from '../lib/supabase';
 import { ICECardModal } from './medical-profile/ICECardModal';
 import { EMPTY_PROFILE, type MedicalProfile } from '../types/medical';
+import { fetchMedicalIceProfile } from '../lib/medicalIce';
 
 export type Contact = {
   id: string;
@@ -57,48 +58,17 @@ export const ContactDetailsModal = ({ visible, contact, onClose, onEdit, onDelet
     if (!contact.contact_user_id || iceLoading) return;
     setIceLoading(true);
     try {
-      const { data, error } = await supabase
-        .from('medical_profiles')
-        .select('blood_type, height_cm, weight_kg, is_organ_donor, allergies, conditions, medications, doctor_name, doctor_phone, doctor_hospital')
-        .eq('user_id', contact.contact_user_id)
-        .maybeSingle();
-
-      if (error || !data) {
+      const result = await fetchMedicalIceProfile(contact.contact_user_id);
+      if (result.status === 'error') {
         customAlert('Unavailable', `Could not load ${contact.name}'s ICE card right now.`);
         return;
       }
-
-      const mapped: MedicalProfile = {
-        blood_type: data.blood_type ?? null,
-        height_cm: data.height_cm ?? null,
-        weight_kg: data.weight_kg ?? null,
-        is_organ_donor: Boolean(data.is_organ_donor),
-        allergies: Array.isArray(data.allergies) ? data.allergies : [],
-        conditions: Array.isArray(data.conditions) ? data.conditions : [],
-        medications: Array.isArray(data.medications) ? data.medications : [],
-        doctor_name: data.doctor_name ?? null,
-        doctor_phone: data.doctor_phone ?? null,
-        doctor_hospital: data.doctor_hospital ?? null,
-      };
-
-      const hasAnyData = Boolean(
-        mapped.blood_type ||
-        mapped.is_organ_donor ||
-        mapped.allergies.length > 0 ||
-        mapped.conditions.length > 0 ||
-        mapped.medications.length > 0 ||
-        mapped.doctor_name
-      );
-
-      if (!hasAnyData) {
+      if (result.status === 'empty') {
         customAlert('No ICE Card Yet', `${contact.name} hasn't filled out their medical ICE card yet.`);
         return;
       }
-
-      setIceProfile(mapped);
+      setIceProfile(result.profile);
       setIceVisible(true);
-    } catch {
-      customAlert('Unavailable', `Could not load ${contact.name}'s ICE card right now.`);
     } finally {
       setIceLoading(false);
     }
