@@ -15,6 +15,9 @@ import { getMediaType } from '../utils/mediaUtils';
 import { openCoordinateInMaps, openSafeHttpUrl } from '../utils/location';
 import { MediaList } from './history/MediaList';
 import { SnapshotList } from './history/SnapshotList';
+import { ICECardModal } from './medical-profile/ICECardModal';
+import { EMPTY_PROFILE, type MedicalProfile } from '../types/medical';
+import { fetchMedicalIceProfile, shouldShowAlertIceCard } from '../lib/medicalIce';
 
 interface NotificationDetailsModalProps {
   visible: boolean;
@@ -29,6 +32,7 @@ type AlertDetails = {
   description?: string | null;
   media_paths?: string[] | null;
   reporterName?: string | null;
+  reportCategory?: string | null;
 };
 
 // ─── Main Component ───────────────────────────────────────────────────────────
@@ -41,6 +45,9 @@ const NotificationDetailsModalComponent = ({
   const [refreshing, setRefreshing] = useState(false);
   const [details, setDetails] = useState<AlertDetails | null>(null);
   const [expandedImage, setExpandedImage] = useState<string | null>(null);
+  const [iceVisible, setIceVisible] = useState(false);
+  const [iceLoading, setIceLoading] = useState(false);
+  const [iceProfile, setIceProfile] = useState<MedicalProfile>(EMPTY_PROFILE);
 
   const notificationRef = useRef(notification);
   notificationRef.current = notification;
@@ -71,6 +78,7 @@ const NotificationDetailsModalComponent = ({
               : row.description,
             media_paths: row.media_paths,
             reporterName: row.reporter_name ?? null,
+            reportCategory: row.category ?? null,
           };
         }
       } else if (notif.alert_id) {
@@ -100,8 +108,15 @@ const NotificationDetailsModalComponent = ({
   }, []);
 
   useEffect(() => {
-    if (!visible || !notification) return;
+    if (!visible) {
+      setIceVisible(false);
+      setIceLoading(false);
+      return;
+    }
+    if (!notification) return;
     setDetails(null);
+    setIceVisible(false);
+    setIceLoading(false);
     const needsFetch =
       notification.type === 'sos' ||
       notification.type === 'medical' ||
@@ -112,6 +127,28 @@ const NotificationDetailsModalComponent = ({
       void doFetch(notification, false);
     }
   }, [visible, notification?.id, notification?.type, notification?.report_id, doFetch]);
+
+  const handleViewIceCard = useCallback(async () => {
+    const current = notificationRef.current;
+    if (!current?.sender_id || iceLoading) return;
+    const senderLabel = details?.reporterName ?? current.sender_name ?? 'this contact';
+    setIceLoading(true);
+    try {
+      const result = await fetchMedicalIceProfile(current.sender_id);
+      if (result.status === 'error') {
+        customAlert('Unavailable', `Could not load ${senderLabel}'s ICE card right now.`);
+        return;
+      }
+      if (result.status === 'empty') {
+        customAlert('No ICE Card Yet', `${senderLabel} hasn't filled out their medical ICE card yet.`);
+        return;
+      }
+      setIceProfile(result.profile);
+      setIceVisible(true);
+    } finally {
+      setIceLoading(false);
+    }
+  }, [details?.reporterName, iceLoading]);
 
   const handleRefresh = useCallback(() => {
     if (notificationRef.current) void doFetch(notificationRef.current, true);
@@ -235,9 +272,16 @@ const NotificationDetailsModalComponent = ({
 
   const hasLocation = !!(details?.latitude ?? notification?.latitude);
   const hasEvidence = images.length > 0 || videos.length > 0 || audios.length > 0;
+  const canViewIceCard = shouldShowAlertIceCard({
+    type: notification.type,
+    sender_id: notification.sender_id,
+    is_community_broadcast: notification.is_community_broadcast,
+    reportCategory: details?.reportCategory ?? null,
+  });
 
   return (
-    <Modal visible={visible} transparent animationType="fade" statusBarTranslucent onRequestClose={onClose}>
+    <>
+    <Modal visible={visible && !iceVisible} transparent animationType="fade" statusBarTranslucent onRequestClose={onClose}>
       <View style={styles.overlay}>
         <View style={styles.modalContent} accessibilityRole="alert" aria-live="polite">
           {/* Header */}
@@ -344,6 +388,32 @@ const NotificationDetailsModalComponent = ({
               </View>
             )}
 
+            {/* Medical ICE Card (accepted contacts only: SOS, Medical quick-pick, Medical reports) */}
+            {canViewIceCard && (
+              <TouchableOpacity
+                style={styles.iceCardBtn}
+                onPress={handleViewIceCard}
+                disabled={iceLoading}
+                activeOpacity={0.75}
+                accessibilityRole="button"
+                accessibilityLabel={`View ${details?.reporterName ?? notification.sender_name ?? 'contact'}'s Medical ICE Card`}
+                aria-busy={iceLoading}
+              >
+                <View style={styles.iceIconBox}>
+                  <Ionicons name="medkit-outline" size={20} color="#E02B2B" />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.iceCardTitle}>Medical ICE Card</Text>
+                  <Text style={styles.iceCardSub}>Blood type, allergies &amp; emergency medical info</Text>
+                </View>
+                {iceLoading ? (
+                  <ActivityIndicator size="small" color={colors.primary} />
+                ) : (
+                  <Ionicons name="chevron-forward" size={18} color={colors.text.secondary} />
+                )}
+              </TouchableOpacity>
+            )}
+
             {/* Actions */}
             <View style={styles.actions}>
               {isContactAdded ? (
@@ -404,6 +474,14 @@ const NotificationDetailsModalComponent = ({
         </View>
       </Modal>
     </Modal>
+
+    <ICECardModal
+      visible={iceVisible}
+      profile={iceProfile}
+      userName={details?.reporterName ?? notification.sender_name ?? 'Contact'}
+      onClose={() => setIceVisible(false)}
+    />
+    </>
   );
 };
 
@@ -439,6 +517,12 @@ const getStyles = (colors: ThemeColors) => StyleSheet.create({
   noEvidenceBox: { alignItems: 'center', padding: 24, gap: 8 },
   noEvidenceTitle: { fontSize: 14, fontWeight: '700', color: colors.text.primary },
   noEvidenceBody: { fontSize: 13, color: colors.text.secondary, textAlign: 'center', lineHeight: 18 },
+
+  // Medical ICE Card row
+  iceCardBtn: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: 14, borderWidth: 1, borderColor: '#E02B2B33', backgroundColor: '#E02B2B0A', marginBottom: 16 },
+  iceIconBox: { width: 38, height: 38, borderRadius: 12, backgroundColor: '#E02B2B14', justifyContent: 'center', alignItems: 'center' },
+  iceCardTitle: { fontSize: 14, fontWeight: '700', color: colors.text.primary },
+  iceCardSub: { fontSize: 12, color: colors.text.secondary, marginTop: 1 },
 
   // Actions
   actions: { flexDirection: 'row', gap: 10, marginTop: 4, flexWrap: 'wrap' },
