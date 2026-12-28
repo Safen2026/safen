@@ -7,14 +7,15 @@ export interface NewsRow {
   summary: string | null;
   source_name: string;
   severity: string;
-  lga_code: string | null;
+  state_code: string | null;
   published_at: string;
 }
 
 export interface NotifyDeps {
   loadItem(id: string): Promise<NewsRow | null>;
+  /** Everyone whose last known area is in this state. */
   listRecipients(
-    lgaCode: string,
+    stateCode: string,
   ): Promise<{ id: string; expo_push_token: string | null; push_enabled: boolean | null }[]>;
   claim(userId: string, newsId: string): Promise<boolean>;
   send(messages: Record<string, unknown>[]): Promise<ExpoTicket[]>;
@@ -32,7 +33,7 @@ export async function runNotify(
   if (!item) return { status: "not_found", sent: 0 };
   if (!isPushworthy(item, deps.now())) return { status: "not_pushworthy", sent: 0 };
 
-  const recipients = await deps.listRecipients(item.lga_code!);
+  const recipients = await deps.listRecipients(item.state_code!);
   const body = alertBody(item);
   const queuedIds: string[] = [];
   const messages: Record<string, unknown>[] = [];

@@ -5,26 +5,26 @@ const now = new Date("2026-12-09T12:00:00Z");
 const ago = (ms: number) => new Date(now.getTime() - ms).toISOString();
 const H = 60 * 60 * 1000;
 
-Deno.test("warning with lga, 1 h old, is pushworthy", () => {
-  assertEquals(isPushworthy({ severity: "warning", lga_code: "NG025", published_at: ago(H) }, now), true);
+Deno.test("warning with a state, 1 h old, is pushworthy", () => {
+  assertEquals(isPushworthy({ severity: "warning", state_code: "LA", published_at: ago(H) }, now), true);
 });
 
 Deno.test("story older than 6 h is not pushworthy", () => {
-  assertEquals(isPushworthy({ severity: "warning", lga_code: "NG025", published_at: ago(6 * H + 1000) }, now), false);
+  assertEquals(isPushworthy({ severity: "warning", state_code: "LA", published_at: ago(6 * H + 1000) }, now), false);
 });
 
 Deno.test("info and caution are not pushworthy", () => {
   for (const severity of ["info", "caution"]) {
-    assertEquals(isPushworthy({ severity, lga_code: "NG025", published_at: ago(H) }, now), false);
+    assertEquals(isPushworthy({ severity, state_code: "LA", published_at: ago(H) }, now), false);
   }
 });
 
-Deno.test("no lga_code is not pushworthy", () => {
-  assertEquals(isPushworthy({ severity: "critical", lga_code: null, published_at: ago(H) }, now), false);
+Deno.test("no state_code is not pushworthy", () => {
+  assertEquals(isPushworthy({ severity: "critical", state_code: null, published_at: ago(H) }, now), false);
 });
 
 Deno.test("future-dated story is not pushworthy", () => {
-  assertEquals(isPushworthy({ severity: "warning", lga_code: "NG025", published_at: ago(-H) }, now), false);
+  assertEquals(isPushworthy({ severity: "warning", state_code: "LA", published_at: ago(-H) }, now), false);
 });
 
 Deno.test("alertBody uses summary, else Reported by source", () => {

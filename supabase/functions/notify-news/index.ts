@@ -17,18 +17,18 @@ const deps: NotifyDeps = {
   async loadItem(id) {
     const { data, error } = await db
       .from("news_items")
-      .select("id, headline, summary, source_name, severity, lga_code, published_at")
+      .select("id, headline, summary, source_name, severity, state_code, published_at")
       .eq("id", id)
       .maybeSingle();
     if (error) throw error;
     return (data as NewsRow | null) ?? null;
   },
 
-  async listRecipients(lgaCode) {
+  async listRecipients(stateCode) {
     const { data, error } = await db
       .from("profiles")
       .select("id, expo_push_token, push_enabled")
-      .eq("last_lga_code", lgaCode)
+      .eq("last_state_code", stateCode)
       .not("expo_push_token", "is", null);
     if (error) throw error;
     return data ?? [];

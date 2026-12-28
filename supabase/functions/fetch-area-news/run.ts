@@ -47,6 +47,7 @@ export interface InsertedItem {
   id: string;
   headline: string;
   severity: string;
+  state_code: string | null;
   lga_code: string | null;
   published_at: string;
 }

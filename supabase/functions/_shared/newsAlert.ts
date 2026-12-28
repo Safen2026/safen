@@ -5,14 +5,14 @@ export const PUSHWORTHY_SEVERITIES = ["warning", "critical"];
 
 export interface AlertCandidate {
   severity: string;
-  lga_code: string | null;
+  state_code: string | null;
   published_at: string;
 }
 
-/** Warning/critical, tied to an LGA, published within the last 6 h (not in the future). */
+/** Warning/critical, tied to a state, published within the last 6 h (not in the future). */
 export function isPushworthy(item: AlertCandidate, now: Date): boolean {
   if (!PUSHWORTHY_SEVERITIES.includes(item.severity)) return false;
-  if (!item.lga_code) return false;
+  if (!item.state_code) return false;
   const age = now.getTime() - new Date(item.published_at).getTime();
   return age >= 0 && age <= PUSH_MAX_AGE_MS;
 }

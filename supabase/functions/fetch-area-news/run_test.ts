@@ -72,6 +72,7 @@ function fake(over: Partial<RunDeps> = {}, claimResult = true): Fake {
         id: `id-${i}`,
         headline: r.headline,
         severity: r.severity,
+        state_code: r.state_code,
         lga_code: r.lga_code,
         published_at: r.published_at,
       })));
@@ -250,6 +251,7 @@ const ins = (id: string, lga: string | null, published_at: string, severity = "c
   id,
   headline: `Headline ${id}`,
   severity,
+  state_code: lga ? lga.split("-")[0] : null,
   lga_code: lga,
   published_at,
 });

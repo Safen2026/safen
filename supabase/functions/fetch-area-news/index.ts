@@ -98,7 +98,7 @@ Deno.serve(async (req) => {
       const { data, error } = await db
         .from("news_items")
         .upsert(rows, { onConflict: "dedup_key", ignoreDuplicates: true })
-        .select("id, headline, severity, lga_code, published_at");
+        .select("id, headline, severity, state_code, lga_code, published_at");
       if (error) throw error;
       return data ?? [];
     },

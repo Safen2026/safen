@@ -10,7 +10,7 @@ const item: NewsRow = {
   summary: "Police confirm an attack.",
   source_name: "Punch",
   severity: "critical",
-  lga_code: "LA-ikeja",
+  state_code: "LA",
   published_at: "2026-12-09T11:00:00Z",
 };
 
@@ -137,4 +137,17 @@ Deno.test("a claim that throws skips only that recipient", async () => {
   });
   assertEquals(await runNotify("n1", deps), { status: "sent", sent: 2 });
   assertEquals(calls.sent[0].map((m) => m.to), [tok("A"), tok("C")]);
+});
+
+Deno.test("recipients are everyone in the story's state", async () => {
+  const asked: string[] = [];
+  const { deps, calls } = makeDeps({
+    listRecipients: (stateCode) => {
+      asked.push(stateCode);
+      return Promise.resolve([rec("A"), rec("B")]);
+    },
+  });
+  assertEquals(await runNotify("n1", deps), { status: "sent", sent: 2 });
+  assertEquals(asked, ["LA"]);
+  assertEquals(calls.sent[0].length, 2);
 });
