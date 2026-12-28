@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useCallback } from 'react';
 import {
-  View, Text, StyleSheet, Modal, TouchableOpacity,
+  View, Text, TextInput, StyleSheet, Modal, TouchableOpacity,
   KeyboardAvoidingView, Platform, TouchableWithoutFeedback, Alert,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -11,13 +11,18 @@ import type { ThemeColors } from '../constants/Theme';
 import { Shadows } from '../constants/Theme';
 import { TripShareContact } from '../hooks/useShareLiveTrip';
 import { Avatar } from './Avatar';
+import {
+  MAX_LICENSE_PLATE_LENGTH,
+  normalizeLicensePlate,
+  sanitizeLicensePlate,
+} from '../utils/vehicleUtils';
 
 interface ShareTripModalProps {
   visible: boolean;
   contact: TripShareContact | null;
   isStarting: boolean;
   onClose: () => void;
-  onStart: (durationMinutes: number) => void;
+  onStart: (durationMinutes: number, licensePlate?: string | null) => void;
 }
 
 type IoniconsName = React.ComponentProps<typeof Ionicons>['name'];
@@ -82,18 +87,30 @@ export const ShareTripModalComponent = ({
   const insets = useSafeAreaInsets();
   const bottomPadding = Math.max(insets.bottom, 20);
   const [selectedDuration, setSelectedDuration] = useState(30);
+  const [licensePlate, setLicensePlate] = useState('');
+
+  const handlePlateChange = useCallback((value: string) => {
+    setLicensePlate(sanitizeLicensePlate(value));
+  }, []);
+
+  const handleClose = useCallback(() => {
+    setLicensePlate('');
+    onClose();
+  }, [onClose]);
 
   const handleStart = useCallback(() => {
     if (!contact) return;
-    onStart(selectedDuration);
-  }, [contact, selectedDuration, onStart]);
+    const cleanedPlate = normalizeLicensePlate(licensePlate);
+    setLicensePlate('');
+    onStart(selectedDuration, cleanedPlate);
+  }, [contact, licensePlate, selectedDuration, onStart]);
 
   if (!contact) return null;
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={handleClose} statusBarTranslucent>
       <KeyboardAvoidingView style={styles.overlay} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
-        <TouchableWithoutFeedback onPress={onClose}>
+        <TouchableWithoutFeedback onPress={handleClose}>
           <View style={styles.backdrop} />
         </TouchableWithoutFeedback>
 
@@ -142,6 +159,27 @@ export const ShareTripModalComponent = ({
             ))}
           </View>
 
+          {/* Optional vehicle license plate */}
+          <Text style={styles.sectionLabel}>License Plate Number (optional)</Text>
+          <View style={[styles.plateInputWrap, { borderColor: colors.border, backgroundColor: colors.background }]}>
+            <Ionicons name="car-outline" size={18} color={colors.text.secondary} />
+            <TextInput
+              style={[styles.plateInput, { color: colors.text.primary }]}
+              value={licensePlate}
+              onChangeText={handlePlateChange}
+              placeholder="e.g. KJA-123AB"
+              placeholderTextColor={colors.text.secondary}
+              autoCapitalize="characters"
+              autoCorrect={false}
+              maxLength={MAX_LICENSE_PLATE_LENGTH}
+              returnKeyType="done"
+              accessibilityLabel="Optional vehicle license plate number"
+            />
+          </View>
+          <Text style={[styles.plateHint, { color: colors.text.secondary }]}>
+            Shared privately with {contact.name.split(' ')[0]} only.
+          </Text>
+
           {/* What the contact sees note */}
           <View style={[styles.noteRow, { borderColor: colors.border }]}>
             <Ionicons name="eye-outline" size={15} color={colors.text.secondary} />
@@ -154,7 +192,7 @@ export const ShareTripModalComponent = ({
           <View style={[styles.actions, { paddingBottom: bottomPadding }]}>
             <TouchableOpacity
               style={[styles.cancelBtn, { borderColor: colors.border }]}
-              onPress={onClose}
+              onPress={handleClose}
               disabled={isStarting}
               accessibilityRole="button"
               accessibilityLabel="Cancel sharing"
@@ -283,6 +321,27 @@ const getStyles = (colors: ThemeColors) => StyleSheet.create({
     width: 8,
     height: 8,
     borderRadius: 4,
+  },
+  plateInputWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: Platform.OS === 'ios' ? 12 : 8,
+    marginBottom: 6,
+  },
+  plateInput: {
+    flex: 1,
+    fontSize: 15,
+    fontWeight: '600',
+    letterSpacing: 0.8,
+    padding: 0,
+  },
+  plateHint: {
+    fontSize: 12,
+    marginBottom: 14,
   },
   noteRow: {
     flexDirection: 'row',

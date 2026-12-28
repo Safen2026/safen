@@ -77,12 +77,16 @@ export default function ContactsScreen() {
   }, []);
 
   const handleShareClose = useCallback(() => setShowShareModal(false), []);
-  const handleShareStart = useCallback(async (durationMinutes: number) => {
+  const handleShareStart = useCallback(async (durationMinutes: number, licensePlate?: string | null) => {
     if (!shareTripContact) return;
     setShowShareModal(false);
     // A new share replaces the current one, so its contact is told it stopped.
     if (isShareActive) await stopSharing(false);
-    await startSharing(shareTripContact.contactUserId, shareTripContact.name, durationMinutes);
+    if (licensePlate) {
+      await startSharing(shareTripContact.contactUserId, shareTripContact.name, durationMinutes, licensePlate);
+    } else {
+      await startSharing(shareTripContact.contactUserId, shareTripContact.name, durationMinutes);
+    }
   }, [shareTripContact, startSharing, isShareActive, stopSharing]);
   const handleStopSharing = useCallback(() => stopSharing(false), [stopSharing]);
 

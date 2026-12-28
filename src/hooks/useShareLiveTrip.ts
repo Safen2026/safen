@@ -1,7 +1,9 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import * as Location from 'expo-location';
+import * as Battery from 'expo-battery';
 import { secureStorage } from '../lib/secureStorage';
 import { supabase } from '../lib/supabase';
+import { normalizeLicensePlate, shouldTriggerLowBatteryPing } from '../utils/vehicleUtils';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -19,6 +21,8 @@ export interface TripShareSession {
   startedAt: number;              // epoch ms
   expiresAt: number | null;       // epoch ms or null for unlimited
   notificationRowId: string | null; // id of the notification row we upsert
+  licensePlate?: string | null;   // optional vehicle plate shared privately with selected contact
+  lowBatteryAlertSent?: boolean;  // ensures at most 1 low-battery ping per trip
   currentLatitude?: number;
   currentLongitude?: number;
 }
@@ -160,12 +164,13 @@ export function useShareLiveTrip() {
       }
       if (!current.notificationRowId || !current.currentLatitude || !current.currentLongitude) return;
 
+      const plateSuffix = current.licensePlate ? ` Vehicle plate: ${current.licensePlate}.` : '';
       await supabase
         .from('notifications')
         .update({
           latitude: current.currentLatitude,
           longitude: current.currentLongitude,
-          body: `📍 Live location updated — tap to view on map.`,
+          body: `📍 Live location updated — tap to view on map.${plateSuffix}`,
         })
         .eq('id', current.notificationRowId);
     };
@@ -174,14 +179,99 @@ export function useShareLiveTrip() {
     return () => { if (updateTimerRef.current) clearInterval(updateTimerRef.current); };
   }, [session?.startedAt]);
 
+  // ── One-time low-battery auto-ping (<= 8%, unplugged) ───────────────────────
+  useEffect(() => {
+    if (!session || session.lowBatteryAlertSent) return;
+
+    let active = true;
+    let checking = false;
+
+    const maybeSendLowBatteryPing = async (batteryLevel: number | null) => {
+      if (!active || checking) return;
+      checking = true;
+      try {
+        const batteryState = await Battery.getBatteryStateAsync().catch(() => Battery.BatteryState.UNKNOWN);
+        const isCharging =
+          batteryState === Battery.BatteryState.CHARGING ||
+          batteryState === Battery.BatteryState.FULL;
+
+        const raw = await secureStorage.getItem(STORAGE_KEY);
+        if (!raw) return;
+        let current: TripShareSession;
+        try {
+          current = JSON.parse(raw);
+        } catch {
+          return;
+        }
+
+        if (!shouldTriggerLowBatteryPing({
+          isActive: active,
+          alreadySent: Boolean(current.lowBatteryAlertSent),
+          batteryLevel,
+          isCharging,
+        })) {
+          return;
+        }
+
+        // Persist flag immediately before sending so rapid events can never double-ping
+        const updated: TripShareSession = { ...current, lowBatteryAlertSent: true };
+        await secureStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+        if (active) setSession(updated);
+
+        const { data: { session: authSession } } = await supabase.auth.getSession();
+        const user = authSession?.user;
+        if (!user) return;
+
+        const pct = Math.max(1, Math.round((batteryLevel ?? 0) * 100));
+        const platePart = current.licensePlate ? ` Vehicle plate: ${current.licensePlate}.` : '';
+        const { data: profile } = await supabase
+          .from('profiles')
+          .select('full_name')
+          .eq('id', user.id)
+          .maybeSingle();
+        const senderName = profile?.full_name?.trim() || 'Your contact';
+
+        await supabase.from('notifications').insert([{
+          recipient_id: current.contactUserId,
+          sender_id: user.id,
+          sender_name: senderName,
+          type: 'report',
+          title: `🔋 ${senderName}'s battery is at ${pct}%`,
+          body: `Phone battery is critically low during a live trip. Tap to view last known location.${platePart}`,
+          latitude: current.currentLatitude ?? null,
+          longitude: current.currentLongitude ?? null,
+        }]);
+      } catch (err) {
+        console.warn('[useShareLiveTrip] Low-battery ping failed:', err);
+      } finally {
+        checking = false;
+      }
+    };
+
+    Battery.getBatteryLevelAsync()
+      .then((level) => { void maybeSendLowBatteryPing(level); })
+      .catch(() => {});
+
+    const sub = Battery.addBatteryLevelListener(({ batteryLevel }) => {
+      void maybeSendLowBatteryPing(batteryLevel);
+    });
+
+    return () => {
+      active = false;
+      sub.remove();
+    };
+  }, [session?.startedAt, session?.lowBatteryAlertSent]);
+
   // ── Start sharing ───────────────────────────────────────────────────────────
   const startSharing = useCallback(async (
     contactUserId: string,
     contactName: string,
-    durationMinutes: number
+    durationMinutes: number,
+    licensePlate?: string | null
   ) => {
     setIsStarting(true);
     try {
+      const cleanedPlate = normalizeLicensePlate(licensePlate);
       // Use getSession() — this project avoids getUser() for auth reads.
       const { data: { session: authSession } } = await supabase.auth.getSession();
       const user = authSession?.user;
@@ -205,8 +295,9 @@ export function useShareLiveTrip() {
 
       const senderName = profile?.full_name?.trim() || 'A contact';
       const durationLabel = durationMinutes === 0 ? 'until stopped' : `for ${durationMinutes} minutes`;
+      const plateSuffix = cleanedPlate ? ` Vehicle plate: ${cleanedPlate}.` : '';
       const title = `📍 ${senderName} is sharing their live location`;
-      const body = `${senderName} is sharing their live location with you ${durationLabel}. Tap to see where they are.`;
+      const body = `${senderName} is sharing their live location with you ${durationLabel}. Tap to see where they are.${plateSuffix}`;
 
       // Use a stable client_ref (UUID) so the periodic update timer can find
       // exactly this row without a fragile title-match query — fixes the race
@@ -251,6 +342,8 @@ export function useShareLiveTrip() {
         startedAt: now,
         expiresAt: durationMinutes > 0 ? now + durationMinutes * 60 * 1000 : null,
         notificationRowId,
+        licensePlate: cleanedPlate,
+        lowBatteryAlertSent: false,
         currentLatitude: lat,
         currentLongitude: lng,
       };
