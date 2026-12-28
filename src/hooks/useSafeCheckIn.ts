@@ -1,10 +1,18 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { Platform } from 'react-native';
+import * as Battery from 'expo-battery';
+import * as Location from 'expo-location';
 import { secureStorage } from '../lib/secureStorage';
 import type { DateTriggerInput } from 'expo-notifications';
-import { notifyCheckInMissed, notifyCheckInReminder, notifyCheckInDeadline } from '../lib/notifications';
+import {
+  notifyCheckInMissed,
+  notifyCheckInReminder,
+  notifyCheckInDeadline,
+  notifyLowBatteryCheckIn,
+} from '../lib/notifications';
 import { Notifications, isExpoGo } from '../lib/expoNotifications';
 import { supabase } from '../lib/supabase';
+import { shouldTriggerLowBatteryPing } from '../utils/vehicleUtils';
 // ─────────────────────────────────────────────
 // Types
 // ─────────────────────────────────────────────
@@ -18,6 +26,7 @@ export interface CheckInSession {
   deadlineNotifId?: string;   // T+0 deadline notification ID
   contactAlertNotifId?: string; // T+5 min contact alert notification ID
   contactsAlerted?: boolean;  // true once notifyCheckInMissed has been called
+  lowBatteryAlertSent?: boolean; // true once the one-time <= 8% low-battery ping has been sent
   ownerId?: string;           // the signed-in user who started it; absent on check-ins saved before this was recorded
 }
 
@@ -324,6 +333,87 @@ export function useSafeCheckIn() {
 
     return () => clearTimeout(timer);
   }, [session, enqueueWrite]);
+
+  // ── One-time low-battery auto-ping (<= 8%, unplugged) ──────────
+  useEffect(() => {
+    if (!session || !session.notifyContacts || session.lowBatteryAlertSent) return;
+
+    let active = true;
+    let checking = false;
+    const sessionStartedAt = session.startedAt;
+    const destination = session.destination;
+
+    const maybeSendLowBatteryPing = async (batteryLevel: number | null) => {
+      if (!active || checking) return;
+      checking = true;
+      try {
+        const batteryState = await Battery.getBatteryStateAsync().catch(() => Battery.BatteryState.UNKNOWN);
+        const isCharging =
+          batteryState === Battery.BatteryState.CHARGING ||
+          batteryState === Battery.BatteryState.FULL;
+
+        if (!shouldTriggerLowBatteryPing({
+          isActive: active && sessionRef.current?.startedAt === sessionStartedAt,
+          alreadySent: Boolean(sessionRef.current?.lowBatteryAlertSent),
+          batteryLevel,
+          isCharging,
+        })) {
+          return;
+        }
+
+        // Persist flag through the write queue BEFORE sending so rapid events
+        // or concurrent check-in replacements can never double-ping.
+        let claimed = false;
+        await enqueueWrite(async () => {
+          const current = sessionRef.current;
+          if (!current || current.startedAt !== sessionStartedAt || current.lowBatteryAlertSent) return;
+          const marked: CheckInSession = { ...current, lowBatteryAlertSent: true };
+          await secureStorage.setItem(STORAGE_KEY, JSON.stringify(marked));
+          sessionRef.current = marked;
+          setSession(marked);
+          claimed = true;
+        });
+        if (!claimed) return;
+
+        let lat: number | null = null;
+        let lng: number | null = null;
+        try {
+          const { status } = await Location.getForegroundPermissionsAsync();
+          if (status === 'granted') {
+            const lastKnown = await Location.getLastKnownPositionAsync({});
+            lat = lastKnown?.coords.latitude ?? null;
+            lng = lastKnown?.coords.longitude ?? null;
+          }
+        } catch {
+          // Best-effort coordinates only — never drain extra battery here
+        }
+
+        await notifyLowBatteryCheckIn({
+          destination,
+          batteryPercent: Math.max(1, Math.round((batteryLevel ?? 0) * 100)),
+          latitude: lat,
+          longitude: lng,
+        });
+      } catch (err) {
+        console.warn('[SafeCheckIn] Low-battery ping failed:', err);
+      } finally {
+        checking = false;
+      }
+    };
+
+    Battery.getBatteryLevelAsync()
+      .then((level) => { void maybeSendLowBatteryPing(level); })
+      .catch(() => {});
+
+    const sub = Battery.addBatteryLevelListener?.(({ batteryLevel }) => {
+      void maybeSendLowBatteryPing(batteryLevel);
+    });
+
+    return () => {
+      active = false;
+      sub?.remove?.();
+    };
+  }, [session?.startedAt, session?.notifyContacts, session?.lowBatteryAlertSent, enqueueWrite]);
 
   // ── Start a new session ────────────────────────────────────────
   const startCheckIn = useCallback(async (data: {

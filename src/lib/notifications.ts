@@ -268,6 +268,46 @@ export async function notifyCheckInMissed(params: {
   }
 }
 
+// Sends a one-time critically-low-battery heads-up to all accepted emergency contacts
+// during an active Safe Check-In. Push is dispatched via the send-push webhook.
+export async function notifyLowBatteryCheckIn(params: {
+  destination: string;
+  batteryPercent: number;
+  latitude?: number | null;
+  longitude?: number | null;
+}): Promise<boolean> {
+  try {
+    const ctx = await resolveNotificationContext();
+    if (!ctx || ctx.contactIds.length === 0) return false;
+    const { userId, senderName, contactIds } = ctx;
+
+    const pct = Math.max(1, Math.min(100, Math.round(params.batteryPercent)));
+    const title = `🔋 ${senderName}'s battery is at ${pct}%`;
+    const body = `Phone battery is critically low during a Safe Check-In to ${params.destination}. Tap to view last known location.`;
+
+    const rows = contactIds.map(contactId => ({
+      recipient_id: contactId,
+      sender_id: userId,
+      sender_name: senderName,
+      type: 'report' as NotifyType,
+      title,
+      body,
+      latitude: params.latitude ?? null,
+      longitude: params.longitude ?? null,
+    }));
+
+    const { error: insertError } = await supabase.from('notifications').insert(rows);
+    if (insertError) {
+      console.warn('notifyLowBatteryCheckIn: failed to insert notifications', insertError.message);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.warn('notifyLowBatteryCheckIn error:', err);
+    return false;
+  }
+}
+
 
 // Inserts a self-notification for the user at T-5 so they see a reminder on
 // the Notifications screen even in Expo Go (where local push doesn't fire).
