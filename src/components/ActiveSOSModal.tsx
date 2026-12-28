@@ -19,6 +19,7 @@ import { cinematicScroll } from '../utils/scrollUtils';
 import { formatDuration } from '../utils/dateUtils';
 import { useTheme } from '../context/ThemeContext';
 import { CancelSOSModal } from './CancelSOSModal';
+import { confirmDeviceOwner } from '../lib/deviceAuth';
 import { SOSFeed } from './SOSFeed';
 import { useAlertContext } from '../context/AlertContext';
 import { COMMUNITY_RADIUS_KM, type BroadcastScope } from '../utils/broadcastScope';
@@ -182,6 +183,17 @@ export const ActiveSOSModal = React.memo(({
       setLoadingCancel(false);
       return;
     }
+
+    // Require device biometrics or passcode before stopping recording or cancelling SOS
+    const auth = await confirmDeviceOwner('Confirm your identity to cancel SOS');
+    if (!auth.ok) {
+      setLoadingCancel(false);
+      if (auth.reason === 'error') {
+        customAlert('Verification Unavailable', 'Could not verify your device lock. Please try again.');
+      }
+      return;
+    }
+
     stopRecording();
 
     // Give the camera a brief moment to flush the video to disk

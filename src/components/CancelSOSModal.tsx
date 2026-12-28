@@ -31,7 +31,7 @@ export const CancelSOSModal = memo(function CancelSOSModal({ visible, loading, c
           <View style={styles.modalBody}>
             <Text style={styles.modalMessage}>Are you sure you want to cancel?</Text>
             <Text style={styles.modalWarning}>
-              This will stop recording and notify your contacts that you are safe.
+              This will stop recording and notify your contacts that you are safe. You will be asked to confirm with your device lock (Face ID, fingerprint, or PIN).
             </Text>
             <View style={styles.modalActions}>
               <TouchableOpacity 
