@@ -15,7 +15,7 @@ import { ProtectionStatusCard }  from '../../src/components/ProtectionStatusCard
 import { LocationCard }          from '../../src/components/LocationCard';
 import { PermissionWarningBanner } from '../../src/components/PermissionWarningBanner';
 import { CommunityAlertBanner } from '../../src/components/CommunityAlertBanner';
-import MikeHomeCard from '../../src/components/mike/MikeHomeCard';
+import MikeHomeCard, { MIKE_BUTTON_SIZE } from '../../src/components/mike/MikeHomeCard';
 import { isStampFresh, onPrefill, takePrefillWithStamp, toCheckInForm, type PrefillStamp } from '../../src/lib/prefill';
 import { customAlert } from '../../src/utils/customAlert';
 import { showToast } from '../../src/utils/toast';
@@ -153,13 +153,10 @@ export default function HomeScreen() {
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}
       >
-        {/* 1. Welcome + GPS / Network / Battery — one joined card */}
-        <View
-          testID="home-status-card"
-          style={[styles.topRow, { backgroundColor: colors.white }]}
-        >
+        {/* 1. Welcome + Protection Status — side by side */}
+        <View style={styles.topRow}>
           <View style={styles.topRowLeft}><WelcomeCard /></View>
-          <View style={[styles.topRowRight, { borderLeftColor: colors.border }]}><ProtectionStatusCard /></View>
+          <View style={styles.topRowRight}><ProtectionStatusCard /></View>
         </View>
 
         {/* 1a. Permission warning banner — only shown when Location or Notifications
@@ -171,9 +168,6 @@ export default function HomeScreen() {
 
         {/* 2. SOS — always above the fold, always accessible */}
         <SOSButton />
-
-        {/* 2a. Mike — the AI assistant, or quick help while the chat is off */}
-        <MikeHomeCard />
 
         {/* 3. Quick Actions — Security, Medical, Fire */}
         <QuickActions />
@@ -217,6 +211,9 @@ export default function HomeScreen() {
 
       </ScrollView>
 
+      {/* Mike — the AI assistant, or quick help while the chat is off. Floats bottom right. */}
+      <MikeHomeCard />
+
       {/* Full-Screen Safe Check-In Modal */}
       <SafeCheckInModal
         visible={checkInModalVisible}
@@ -234,25 +231,18 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   scrollContent: {
-    paddingBottom: 40,
+    // Room under the last card so Mike's floating button never covers it.
+    paddingBottom: 40 + MIKE_BUTTON_SIZE,
   },
   topRow: {
     flexDirection: 'row',
-    alignItems: 'center',
+    gap: 8,
     marginHorizontal: 16,
-    marginBottom: 10,
-    marginTop: 8,
-    paddingVertical: 11,
-    paddingHorizontal: 14,
-    borderRadius: 16,
-    shadowColor: '#111A35',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 8,
-    elevation: 1,
+    marginBottom: 4,
+    marginTop: 4,
   },
   topRowLeft: { flex: 55 },
-  topRowRight: { flex: 45, borderLeftWidth: 1, paddingLeft: 18 },
+  topRowRight: { flex: 45 },
   sectionPad: {
     marginHorizontal: 16,
     marginBottom: 6,

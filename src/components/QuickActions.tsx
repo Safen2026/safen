@@ -24,7 +24,7 @@ export const QuickActions = React.memo(() => {
     medical: {
       label  : 'Medical',
       color  : colors.icon.medical,
-      cardBg : colors.icon.medical + '1A',
+      cardBg : colors.icon.medical + '10',
       icon   : (size: number, color: string) => <MaterialCommunityIcons name="medical-bag" size={size} color={color} />,
       message: 'Alert your emergency contacts about a medical situation.',
       detail : 'Your contacts will receive your location and a medical alert.',
@@ -33,7 +33,7 @@ export const QuickActions = React.memo(() => {
     police: {
       label  : 'Security',
       color  : colors.icon.police,
-      cardBg : colors.icon.police + '1A',
+      cardBg : colors.icon.police + '10',
       icon   : (size: number, color: string) => <MaterialCommunityIcons name="shield-check-outline" size={size} color={color} />,
       message: 'Alert your emergency contacts about a security situation.',
       detail : 'Your contacts will receive your location and a security alert.',
@@ -42,7 +42,7 @@ export const QuickActions = React.memo(() => {
     fire: {
       label  : 'Fire',
       color  : colors.icon.fire,
-      cardBg : colors.icon.fire + '1A',
+      cardBg : colors.icon.fire + '10',
       icon   : (size: number, color: string) => <MaterialIcons name="local-fire-department" size={size} color={color} />,
       message: 'Alert your emergency contacts about a fire situation.',
       detail : 'Your contacts will receive your location and a fire alert.',
@@ -116,7 +116,7 @@ export const QuickActions = React.memo(() => {
               accessibilityLabel={`${config.label} quick action`}
             >
               <View style={[styles.iconCircle, { backgroundColor: `${config.color}20` }]} aria-hidden={true}>
-                {config.icon(24, config.color)}
+                {config.icon(26, config.color)}
               </View>
               <Text style={styles.actionText}>{config.label}</Text>
             </TouchableOpacity>
@@ -141,18 +141,18 @@ export const QuickActions = React.memo(() => {
 QuickActions.displayName = 'QuickActions';
 
 const getStyles = (colors: ThemeColors) => StyleSheet.create({
-  // No card behind the row: the heading and the three tiles sit on the page.
   container: {
+    backgroundColor: colors.white,
     marginHorizontal: 16,
-    marginTop: 4,
-    marginBottom: 10,
+    padding: 16,
+    marginBottom: 6,
+    borderRadius: 16,
   },
   sectionTitle: {
     fontSize: 16,
-    lineHeight: 20,
     fontWeight: '700',
     color: colors.text.primary,
-    marginBottom: 8,
+    marginBottom: 12,
   },
   row: {
     flexDirection: 'row',
@@ -162,21 +162,21 @@ const getStyles = (colors: ThemeColors) => StyleSheet.create({
     flex: 1,
     backgroundColor: colors.white,
     borderRadius: 12,
-    paddingVertical: 18,
-    paddingHorizontal: 6,
+    paddingVertical: 16,
+    paddingHorizontal: 8,
     alignItems: 'center',
-    gap: 8,
+    gap: 10,
   },
   iconCircle: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     justifyContent: 'center',
     alignItems: 'center',
   },
   actionText: {
     fontSize: 13,
-    fontWeight: '700',
+    fontWeight: '600',
     color: colors.text.primary,
   },
 });
