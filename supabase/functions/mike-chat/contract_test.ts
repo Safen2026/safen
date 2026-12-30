@@ -343,6 +343,8 @@ function walk(node: unknown, path: string, problems: string[], count: { nullable
   const o = node as Node;
   for (const k of BANNED) if (k in o) problems.push(`${path}: banned keyword ${k}`);
   if ("anyOf" in o && ("type" in o || "properties" in o)) problems.push(`${path}: anyOf beside type or properties`);
+  // Claude answers 400 to an enum beside a list of types: "Enum value ... does not match declared type".
+  if (Array.isArray(o.type) && "enum" in o) problems.push(`${path}: enum beside a list of types`);
   if (Array.isArray(o.type) && o.type.includes("null")) count.nullable++;
   if (Array.isArray(o.anyOf) && o.anyOf.some((a) => (a as Node)?.type === "null")) count.nullable++;
   const isObject = o.type === "object";
@@ -362,6 +364,12 @@ Deno.test("REPLY_SCHEMA stays within Claude structured-output limits", () => {
   assertEquals(problems, []);
   assert(count.nullable <= 16, `nullable fields: ${count.nullable}`);
   assertEquals(count.nullable, 13);
+});
+
+Deno.test("the schema walker catches an enum beside a list of types", () => {
+  const problems: string[] = [];
+  walk({ type: ["string", "null"], enum: ["a", null] }, "$", problems, { nullable: 0 });
+  assertEquals(problems, ["$: enum beside a list of types"]);
 });
 
 Deno.test("the schema walker catches violations", () => {

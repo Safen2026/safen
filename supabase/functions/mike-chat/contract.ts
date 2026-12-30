@@ -96,7 +96,10 @@ export const STATE_CODES: readonly string[] = [
 // nullable (12 nullable action fields + guidance_topic = 13, limit is 16).
 
 const nullableString = { type: ["string", "null"] };
-const nullableEnum = (values: readonly string[]) => ({ type: ["string", "null"], enum: [...values, null] });
+// Claude rejects an enum beside a list of types (400), so a nullable enum has to be an anyOf.
+const nullableEnum = (values: readonly string[]) => ({
+  anyOf: [{ type: "string", enum: [...values] }, { type: "null" }],
+});
 
 export const REPLY_SCHEMA: Record<string, unknown> = {
   type: "object",
