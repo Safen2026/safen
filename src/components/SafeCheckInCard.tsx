@@ -128,13 +128,14 @@ export const SafeCheckInCard = React.memo(({
     );
   }
 
-  // Idle state — subtle CTA
+  // Idle state — subtle CTA. Mike's floating button covers the right end of this card when Home
+  // opens, so Start is on the left and the whole card opens Check-In. Screen readers get Start only.
   return (
-    <View style={styles.container}>
-      <StatusIcon name="timer-sand" color={colors.text.secondary} bgColor={`${colors.text.secondary}14`} styles={styles} />
-      <StatusText title="Safe Check-In" sub="Set a destination & safety timer" titleColor={colors.text.primary} subColor={colors.text.secondary} styles={styles} />
+    <TouchableOpacity style={styles.container} onPress={onStart} activeOpacity={0.8} accessible={false}>
       <ActionButton label="Start" accessibilityLabel="Start safe check-in" textColor={colors.text.primary} bgColor={`${colors.text.secondary}15`} onPress={onStart} styles={styles} />
-    </View>
+      <StatusText title="Safe Check-In" sub="Set a destination & safety timer" titleColor={colors.text.primary} subColor={colors.text.secondary} styles={styles} />
+      <StatusIcon name="timer-sand" color={colors.text.secondary} bgColor={`${colors.text.secondary}14`} styles={styles} />
+    </TouchableOpacity>
   );
 });
 SafeCheckInCard.displayName = 'SafeCheckInCard';
