@@ -3,7 +3,7 @@
  * the user presses a button. SOS and 112 show at once whenever Mike cannot help.
  */
 import React from 'react';
-import { AccessibilityInfo, Animated, BackHandler, StyleSheet } from 'react-native';
+import { AccessibilityInfo, Animated, BackHandler, DeviceEventEmitter, Platform, StyleSheet } from 'react-native';
 import { readdirSync, readFileSync } from 'fs';
 import { join } from 'path';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -405,6 +405,30 @@ describe('the Home button', () => {
 });
 
 describe('the message box', () => {
+  const keyboardAt = (screenY: number) => ({
+    duration: 0, easing: 'keyboard', endCoordinates: { screenX: 0, screenY, width: 400, height: 800 - screenY },
+  });
+
+  it.each(['android', 'ios'] as const)('moves above the keyboard on %s', async (os) => {
+    const platform = jest.replaceProperty(Platform, 'OS', os);
+    try {
+      await openChat();
+      const area = () => screen.getByTestId('mike-keyboard-area');
+      await fireEvent(area(), 'layout', { persist() {}, nativeEvent: { layout: { x: 0, y: 0, width: 400, height: 800 } } });
+      await act(async () => {
+        DeviceEventEmitter.emit(os === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow', keyboardAt(500));
+      });
+      expect(StyleSheet.flatten(area().props.style).paddingBottom).toBe(300);
+      // Android's closing event stops above the navigation bar; that must not leave a gap.
+      await act(async () => {
+        DeviceEventEmitter.emit(os === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', keyboardAt(776));
+      });
+      expect(StyleSheet.flatten(area().props.style).paddingBottom).toBe(0);
+    } finally {
+      platform.restore();
+    }
+  });
+
   it('stops at 1,000 characters and shows a counter from 900', async () => {
     await openChat();
     const input = screen.getByLabelText(INPUT);

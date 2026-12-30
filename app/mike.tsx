@@ -10,6 +10,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   BackHandler,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -89,6 +90,17 @@ export default function MikeScreen() {
   const [sosOpen, setSosOpen] = useState(false);
   const [locationGranted, setLocationGranted] = useState<boolean | null>(null);
   const scrollRef = useRef<ScrollView>(null);
+
+  // Android draws this app edge to edge, so the system no longer shrinks the screen for the
+  // keyboard. Tracking it also stops Android leaving a gap under the message box once it closes.
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
+  useEffect(() => {
+    const subs = [
+      Keyboard.addListener('keyboardDidShow', () => setKeyboardOpen(true)),
+      Keyboard.addListener('keyboardDidHide', () => setKeyboardOpen(false)),
+    ];
+    return () => subs.forEach((s) => s.remove());
+  }, []);
 
   useEffect(() => {
     if (!userId) return;
@@ -234,6 +246,7 @@ export default function MikeScreen() {
           ref={scrollRef}
           contentContainerStyle={styles.content}
           onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: true })}
+          onLayout={() => scrollRef.current?.scrollToEnd({ animated: true })}
           keyboardShouldPersistTaps="handled"
         >
           <MessageBubble role="mike" text={GREETING} announce={false} />
@@ -269,7 +282,7 @@ export default function MikeScreen() {
           )}
         </ScrollView>
         {canType && session && (
-          <View style={{ paddingBottom: Math.max(insets.bottom, 12), backgroundColor: colors.white }}>
+          <View style={{ paddingBottom: keyboardOpen ? 12 : Math.max(insets.bottom, 12), backgroundColor: colors.white }}>
             <Composer
               value={session.draft}
               onChangeText={(t) => mikeSession.setDraft(t)}
@@ -312,7 +325,12 @@ export default function MikeScreen() {
         </View>
         {showSafety && <EmergencyBar onOpenSos={openSos} />}
       </View>
-      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <KeyboardAvoidingView
+        testID="mike-keyboard-area"
+        style={styles.flex}
+        behavior="padding"
+        enabled={Platform.OS === 'ios' || keyboardOpen}
+      >
         {body}
       </KeyboardAvoidingView>
       </View>
