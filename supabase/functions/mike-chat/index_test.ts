@@ -734,3 +734,13 @@ Deno.test("the language is not part of the response to the app", async () => {
   const { d } = deps([reply({ language: "pcm", text: "I dey." })]);
   assertEquals("language" in (await chat(ask1, d)), false);
 });
+
+// ── no invented steps in danger ──────────────────────────────────────────────
+
+Deno.test("a step the model made up is removed in danger, and a calm reply is left alone", async () => {
+  const text = "Swipe SOS or call 112 now. Make you stay where people dey. You fit talk?";
+  const danger = deps([reply({ language: "pcm", text, immediate_danger: true })]);
+  assertEquals((await chat(ask1, danger.d)).text, "Swipe SOS or call 112 now. You fit talk?");
+  const calm = deps([reply({ text: "Stay on Network, then tap Add." })]);
+  assertEquals((await chat(ask1, calm.d)).text, "Stay on Network, then tap Add.");
+});

@@ -8,6 +8,7 @@ import {
   applyDangerGuard, type ChatMessage, type GuidanceTopic, MAX_ACTIONS, type MikeAction, type ModelReply,
   parseReply, parseRequest, UPDATE_NOTES,
 } from "./contract.ts";
+import { safeDangerText } from "./dangerText.ts";
 import { buildUpdatesMessage } from "./prompt.ts";
 import type { ProviderResult } from "./provider.ts";
 import type { UpdateItem, UpdatesResult } from "./updates.ts";
@@ -264,7 +265,7 @@ function mergeActions(second: MikeAction[], first: MikeAction[]): MikeAction[] {
 }
 
 function fromReply(r: ModelReply, updates: UpdatesResult | null): ChatResponse {
-  return respond("ok", r.text, {
+  return respond("ok", r.immediate_danger ? safeDangerText(r.text) : r.text, {
     immediate_danger: r.immediate_danger, guidance_topic: r.guidance_topic, actions: r.actions, updates,
   });
 }
