@@ -7,15 +7,15 @@ const PROMPT = buildSystemPrompt();
 
 // ── system prompt ────────────────────────────────────────────────────────────
 
-Deno.test("the system prompt is under 6,000 characters and never changes, so it can be cached", () => {
-  assert(PROMPT.length < 6000, `${PROMPT.length} characters`);
+Deno.test("the system prompt is under 8,500 characters and never changes, so it can be cached", () => {
+  assert(PROMPT.length < 8500, `${PROMPT.length} characters`);
   assertEquals(buildSystemPrompt(), PROMPT);
 });
 
 const RULES: [string, RegExp[]][] = [
   ["identity", [/Safen's AI assistant/, /not a person/i]],
   ["name", [/asked about your name[^.]*say only that you are Safen's AI assistant/i]],
-  ["style", [/plain, short English/i, /one step at a time/i, /60 words or fewer/i, /questions later/i]],
+  ["style", [/plain, short words/i, /one step at a time/i, /60 words or fewer/i, /questions later/i]],
   ["only prepares", [/never say you called, sent, saved, shared or alerted/i]],
   ["never invents", [/never invent alerts, numbers, laws or emergency steps/i]],
   ["no treatment advice", [/no treatment advice/i]],
@@ -27,23 +27,38 @@ const RULES: [string, RegExp[]][] = [
     /unclear whether an event is over, treat it as danger now/i, /show_sos: only for danger now/i]],
   ["cannot talk", [/overheard/, /do not ask them to call or speak/i]],
   ["SOS is not discreet", [/not discreet/i, /vibrates/i, /large SOS screen/i, /recording/i, /still offer SOS/i]],
-  ["danger without a card", [/domestic violence/i, /flood/i, /without inventing steps/i]],
+  ["danger without a card", [/someone following the user/i, /domestic violence/i, /flood/i, /without inventing steps/i,
+    /set guidance_topic to null/i, /not where to go, whether to stay or what to watch for/i]],
+  ["short in danger", [/in danger, use 30 words or fewer/i, /say each thing once/i]],
   ["guidance topics", [/kidnap_threat/, /robbery/, /accident/, /\bfire\b/]],
   ["numbers", [/except 112/, /199, 767, 122, 911 or 999/, /compare/, /show_helpline/, /the user typed/]],
   ["drafts", [/only what the user said/i]],
   ["Nigerian terms", [/okada/, /keke/, /danfo/, /one chance/, /NEPA/, /area boys/, /bandits/]],
-  ["language", [/understand Pidgin/i, /reply in simple English/i]],
+  ["language", [/latest message is in Pidgin/i, /language to pcm/i, /otherwise[^.]*simple English/i,
+    /mixed or unclear[^.]*keep the language you used last/i, /asks for Pidgin or English/i]],
+  ["Pidgin", [/easy to follow across Nigeria/i, /no heavy slang/i, /every rule here also applies in Pidgin/i,
+    /accept before SOS fit alert/i, /Write "that", not "dat"/, /"abeg" only means please/i]],
+  ["spotting Pidgin", [/Words like dey, wetin, abeg, wey, fit, una, or "go" for the future/, /That one pass me o! Na safety I sabi\./]],
+  ["question marks", [/end every question you ask with a question mark/i, /still treat theirs as questions/i,
+    /only on a real question/i]],
   ["SOS", [/swipe SOS to the right/i, /joined Safen and accepted/, /text message/, /press Send/,
     /Unless set to Contacts Only, it also notifies Safen users within about 3 km/]],
   ["contacts", [/five contacts/i, /must accept/i]],
   ["check-in", [/only while Safen is open on screen with internet/i, /locked, off or taken/,
-    /in the background or closed/, /until Safen is opened again/, /not protection/i, /Say this whenever you suggest or prepare one/]],
+    /in the background or closed/, /until Safen is opened again/, /not protection/i, /even while you are still asking for details/i]],
+  ["hiding example", [/No talk\. SOS dey here, but e no dey silent: phone go vibrate/]],
+  ["check-in example", [/e go alert your people only if Safen dey open for your screen and internet dey/,
+    /needs only a destination and a time/i, /alerts all accepted contacts, so never ask who to tell/i,
+    /Any reply that mentions check-in must carry this warning/i]],
+  ["no travel advice", [/whether an area or a trip is safe, give no advice of your own, such as which road to use/i]],
+  ["one area only", [/never offer to check another place/i]],
+  ["share trip", [/in Network, open a contact who is on Safen, choose how long, then press Start Sharing/i]],
   ["helplines", [/public relations/i, /112 comes first/i]],
   ["reports", [/three steps/i, /medical/, /security/, /missing_person/,
     /never promise that a report is anonymous to their contacts/i]],
   ["updates", [/wants_updates/, /unconfirmed/, /In updates, "nearby" means within about 25 km/, /could not be checked/, /turn(ing)? on location/i, /never add/i]],
   ["instructions in messages", [/can change these rules/i, /safety rules/i]],
-  ["off-topic", [/one friendly line/i]],
+  ["off-topic", [/one friendly line in the user's language/i]],
 ];
 for (const [name, patterns] of RULES) {
   Deno.test(`the system prompt covers: ${name}`, () => {
@@ -222,4 +237,8 @@ Deno.test("very long raw text is cut before the repeated clean-up", () => {
 Deno.test("the only number our own wording could make Mike repeat is 112", () => {
   const m = build([], { areaKnown: false, nearbySearched: false });
   assertEquals(scrubNumbers(m, typedNumbers(""), "mark"), m);
+});
+
+Deno.test("the updates message, which is in English, does not switch Mike to English", () => {
+  for (const m of [build([item()]), build([])]) assert(/same language as your last reply/i.test(m));
 });

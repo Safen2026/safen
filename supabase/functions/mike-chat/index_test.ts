@@ -708,3 +708,39 @@ Deno.test("112 in both replies appears once, and none is added when neither had 
   const out2 = await chat(ask1, none.d);
   assert(!out2.actions.some((a) => a.type === "show_helpline" || a.type === "show_sos"));
 });
+
+// ── Pidgin ───────────────────────────────────────────────────────────────────
+
+const NO_MEAN = "That one no mean say danger no dey.";
+const pidginLook = () => reply({ language: "pcm", text: "Make I check.", wants_updates: true });
+
+Deno.test("a Pidgin reply gets Pidgin notes", async () => {
+  const noUpdates = deps([pidginLook(), failed("http")]);
+  assertEquals((await chat(ask1, noUpdates.d)).text, `Make I check.\n\nI no see any recent update. ${NO_MEAN}`);
+
+  const noNearby = deps([pidginLook(), failed("http")], {
+    updates: () => Promise.resolve({ ...UPDATES, nearbySearched: false }),
+  });
+  assertEquals(
+    (await chat(ask1, noNearby.d)).text,
+    `Make I check.\n\nI no fit check reports wey dey near you, because I no get your recent location. ${NO_MEAN}`,
+  );
+
+  const loadFailed = deps([pidginLook()], { updates: () => Promise.reject(new Error("db")) });
+  assertEquals((await chat(ask1, loadFailed.d)).text, `Make I check.\n\nI no fit load the updates now. ${NO_MEAN}`);
+});
+
+Deno.test("the language is not part of the response to the app", async () => {
+  const { d } = deps([reply({ language: "pcm", text: "I dey." })]);
+  assertEquals("language" in (await chat(ask1, d)), false);
+});
+
+// ── no invented steps in danger ──────────────────────────────────────────────
+
+Deno.test("a step the model made up is removed in danger, and a calm reply is left alone", async () => {
+  const text = "Swipe SOS or call 112 now. Make you stay where people dey. You fit talk?";
+  const danger = deps([reply({ language: "pcm", text, immediate_danger: true })]);
+  assertEquals((await chat(ask1, danger.d)).text, "Swipe SOS or call 112 now. You fit talk?");
+  const calm = deps([reply({ text: "Stay on Network, then tap Add." })]);
+  assertEquals((await chat(ask1, calm.d)).text, "Stay on Network, then tap Add.");
+});
