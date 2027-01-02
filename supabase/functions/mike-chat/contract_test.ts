@@ -63,13 +63,17 @@ Deno.test("parseRequest accepts the limits exactly", () => {
 
 Deno.test("an assistant message may be as long as the most the server sends, and no longer", () => {
   // The longest reply text the server can return: the capped text, a blank line and the longest note.
-  const longest = Math.max(...Object.values(UPDATE_NOTES).map((n) => n.length));
+  const longest = Math.max(...Object.values(UPDATE_NOTES).flatMap((notes) => Object.values(notes)).map((n) => n.length));
   assertEquals(MAX_ASSISTANT_CHARS, 2000 + 2 + longest);
   assert(MAX_ASSISTANT_CHARS < 2200);
   // A capped reply really is 2000 characters, so the room above is needed.
   assertEquals(parseReply(reply({ text: "y".repeat(5000) }), "")!.text.length, 2000);
-  const sent = `${"y".repeat(2000)}\n\n${UPDATE_NOTES.noNearbyCheck}`;
-  assertEquals(parseRequest({ messages: [{ role: "assistant", text: sent }, { role: "user", text: "k" }] }).ok, true);
+  for (const notes of Object.values(UPDATE_NOTES)) {
+    for (const note of Object.values(notes)) {
+      const sent = `${"y".repeat(2000)}\n\n${note}`;
+      assertEquals(parseRequest({ messages: [{ role: "assistant", text: sent }, { role: "user", text: "k" }] }).ok, true);
+    }
+  }
 });
 
 Deno.test("parseRequest caps the characters of the whole request", () => {
@@ -275,7 +279,7 @@ Deno.test("112 stays as it is", () => {
 // ── applyDangerGuard ─────────────────────────────────────────────────────────
 
 const base = (over: Partial<ModelReply>): ModelReply => ({
-  text: "t", immediate_danger: true, guidance_topic: null, wants_updates: false, actions: [], ...over,
+  language: "en", text: "t", immediate_danger: true, guidance_topic: null, wants_updates: false, actions: [], ...over,
 });
 
 const H112: MikeAction = { type: "show_helpline", state_code: null };
@@ -571,4 +575,20 @@ Deno.test("the length cap never leaves half a mark", () => {
     assert(t.length <= 2000);
     assertEquals(/\[[^\]]*$/.test(t), false, t.slice(-20));
   }
+});
+
+// ── language ─────────────────────────────────────────────────────────────────
+
+Deno.test("parseReply keeps pcm, and falls back to en when the language is missing or unknown", () => {
+  assertEquals(parseReply(reply({ language: "pcm" }), "")!.language, "pcm");
+  assertEquals(parseReply(reply({ language: "en" }), "")!.language, "en");
+  for (const language of [undefined, null, "yo", "PIDGIN", 4]) {
+    assertEquals(parseReply(reply({ language }), "")!.language, "en");
+  }
+});
+
+Deno.test("REPLY_SCHEMA asks for the language first, so it is chosen before the text is written", () => {
+  const props = REPLY_SCHEMA.properties as Record<string, { enum?: string[] }>;
+  assertEquals(Object.keys(props)[0], "language");
+  assertEquals(props.language.enum, ["en", "pcm"]);
 });

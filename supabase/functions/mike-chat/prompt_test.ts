@@ -7,15 +7,15 @@ const PROMPT = buildSystemPrompt();
 
 // ── system prompt ────────────────────────────────────────────────────────────
 
-Deno.test("the system prompt is under 6,000 characters and never changes, so it can be cached", () => {
-  assert(PROMPT.length < 6000, `${PROMPT.length} characters`);
+Deno.test("the system prompt is under 7,500 characters and never changes, so it can be cached", () => {
+  assert(PROMPT.length < 7500, `${PROMPT.length} characters`);
   assertEquals(buildSystemPrompt(), PROMPT);
 });
 
 const RULES: [string, RegExp[]][] = [
   ["identity", [/Safen's AI assistant/, /not a person/i]],
   ["name", [/asked about your name[^.]*say only that you are Safen's AI assistant/i]],
-  ["style", [/plain, short English/i, /one step at a time/i, /60 words or fewer/i, /questions later/i]],
+  ["style", [/plain, short words/i, /one step at a time/i, /60 words or fewer/i, /questions later/i]],
   ["only prepares", [/never say you called, sent, saved, shared or alerted/i]],
   ["never invents", [/never invent alerts, numbers, laws or emergency steps/i]],
   ["no treatment advice", [/no treatment advice/i]],
@@ -32,7 +32,11 @@ const RULES: [string, RegExp[]][] = [
   ["numbers", [/except 112/, /199, 767, 122, 911 or 999/, /compare/, /show_helpline/, /the user typed/]],
   ["drafts", [/only what the user said/i]],
   ["Nigerian terms", [/okada/, /keke/, /danfo/, /one chance/, /NEPA/, /area boys/, /bandits/]],
-  ["language", [/understand Pidgin/i, /reply in simple English/i]],
+  ["language", [/latest message is in Pidgin/i, /language to pcm/i, /otherwise[^.]*simple English/i,
+    /mixed or unclear[^.]*keep the language you used last/i, /asks for Pidgin or English/i]],
+  ["Pidgin", [/easy to follow across Nigeria/i, /no heavy slang/i, /every rule here also applies in Pidgin/i,
+    /accept before SOS fit alert/i]],
+  ["question marks", [/end every question you ask with a question mark/i, /still treat theirs as questions/i]],
   ["SOS", [/swipe SOS to the right/i, /joined Safen and accepted/, /text message/, /press Send/,
     /Unless set to Contacts Only, it also notifies Safen users within about 3 km/]],
   ["contacts", [/five contacts/i, /must accept/i]],
@@ -222,4 +226,8 @@ Deno.test("very long raw text is cut before the repeated clean-up", () => {
 Deno.test("the only number our own wording could make Mike repeat is 112", () => {
   const m = build([], { areaKnown: false, nearbySearched: false });
   assertEquals(scrubNumbers(m, typedNumbers(""), "mark"), m);
+});
+
+Deno.test("the updates message, which is in English, does not switch Mike to English", () => {
+  for (const m of [build([item()]), build([])]) assert(/same language as your last reply/i.test(m));
 });

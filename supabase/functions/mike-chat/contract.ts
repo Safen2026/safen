@@ -7,6 +7,8 @@ import {
   NUMBER_REMOVED, scrubNumbers, singleNumberKey, type Typed, typedNumbers, typedReference,
 } from "./phoneNumbers.ts";
 
+/** The language of Mike's text: simple English or Nigerian Pidgin (ISO code pcm). */
+export type Language = "en" | "pcm";
 export type GuidanceTopic = "kidnap_threat" | "robbery" | "accident" | "fire";
 export type ScreenName =
   | "contacts" | "report" | "helplines" | "updates"
@@ -27,6 +29,8 @@ export type MikeAction =
   | { type: "show_sos" };
 
 export interface ModelReply {
+  /** Only picks the server's own notes (UPDATE_NOTES). It is not sent to the app. */
+  language: Language;
   text: string;
   immediate_danger: boolean;
   guidance_topic: GuidanceTopic | null;
@@ -43,17 +47,26 @@ export const MAX_USER_CHARS = 1000;
 /** Cap on the reply text Claude may return (see parseReply). */
 const MAX_TEXT = 2000;
 /** Notes the server adds after a blank line ("\n\n") below Mike's own text, about the updates. */
-export const UPDATE_NOTES = {
-  failed: "I couldn't load the updates just now. That doesn't mean there is no danger.",
-  none: "I found no recent updates. That doesn't mean there is no danger.",
-  noNearbyCheck:
-    "I couldn't check nearby reports without a recent location. That doesn't mean there is no danger.",
-} as const;
+export const UPDATE_NOTES: Record<Language, { failed: string; none: string; noNearbyCheck: string }> = {
+  en: {
+    failed: "I couldn't load the updates just now. That doesn't mean there is no danger.",
+    none: "I found no recent updates. That doesn't mean there is no danger.",
+    noNearbyCheck:
+      "I couldn't check nearby reports without a recent location. That doesn't mean there is no danger.",
+  },
+  pcm: {
+    failed: "I no fit load the updates now. That one no mean say danger no dey.",
+    none: "I no see any recent update. That one no mean say danger no dey.",
+    noNearbyCheck:
+      "I no fit check reports wey dey near you, because I no get your recent location. That one no mean say danger no dey.",
+  },
+};
 /**
  * The most the server can send as one reply: the capped text, a blank line and the longest note.
  * A longer "assistant" message did not come from us, and would only add to the cost of the call.
  */
-export const MAX_ASSISTANT_CHARS = MAX_TEXT + 2 + Math.max(...Object.values(UPDATE_NOTES).map((n) => n.length));
+export const MAX_ASSISTANT_CHARS = MAX_TEXT + 2 +
+  Math.max(...Object.values(UPDATE_NOTES).flatMap((notes) => Object.values(notes)).map((n) => n.length));
 /**
  * Cap on the characters of all messages in one request together: the longest real chat the app can
  * send (alternating turns, each at its own limit). Forged runs of long "assistant" messages go over it.
@@ -71,6 +84,7 @@ const MAX_SHORT = 100; // last_seen_at, police_reference
 
 // ── enums ────────────────────────────────────────────────────────────────────
 
+const LANGUAGES = ["en", "pcm"] as const;
 const GUIDANCE_TOPICS = ["kidnap_threat", "robbery", "accident", "fire"] as const;
 const SCREENS = [
   "contacts", "report", "helplines", "updates",
@@ -104,8 +118,10 @@ const nullableEnum = (values: readonly string[]) => ({
 export const REPLY_SCHEMA: Record<string, unknown> = {
   type: "object",
   additionalProperties: false,
-  required: ["text", "immediate_danger", "guidance_topic", "wants_updates", "actions"],
+  required: ["language", "text", "immediate_danger", "guidance_topic", "wants_updates", "actions"],
   properties: {
+    // First, so the language is chosen before the text is written.
+    language: { type: "string", enum: [...LANGUAGES] },
     text: { type: "string" },
     immediate_danger: { type: "boolean" },
     guidance_topic: nullableEnum(GUIDANCE_TOPICS),
@@ -215,6 +231,7 @@ export function parseReply(raw: string, userText: string): ModelReply | null {
   }
 
   return {
+    language: oneOf(data.language, LANGUAGES) ?? "en",
     text,
     immediate_danger: data.immediate_danger,
     guidance_topic: oneOf(data.guidance_topic, GUIDANCE_TOPICS),

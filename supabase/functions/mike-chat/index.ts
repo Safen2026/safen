@@ -58,9 +58,6 @@ const TEXT = {
   limited: "You've used today's messages with Mike. SOS, 112 and quick help still work.",
   disabled: "Mike isn't available yet. SOS, 112 and quick help still work.",
   refused: "I can't help with that. If you're in danger, call 112 or swipe SOS.",
-  updatesFailed: UPDATE_NOTES.failed,
-  noUpdates: UPDATE_NOTES.none,
-  noNearbyCheck: UPDATE_NOTES.noNearbyCheck,
 };
 
 function respond(
@@ -204,6 +201,7 @@ async function converse(
   // An unparseable reply was still paid for.
   if (parsed === null) return { outcome: "failed", response: unavailableResponse() };
   const one = applyDangerGuard(parsed);
+  const notes = UPDATE_NOTES[one.language];
 
   // Danger first: SOS and 112 appear only when the reply arrives.
   if (one.immediate_danger) {
@@ -220,7 +218,7 @@ async function converse(
   if (!loaded.ok) {
     return {
       outcome: "ok",
-      response: fromReply({ ...one, text: `${one.text}\n\n${TEXT.updatesFailed}` }, null),
+      response: fromReply({ ...one, text: `${one.text}\n\n${notes.failed}` }, null),
     };
   }
   const updates = loaded.value;
@@ -235,7 +233,7 @@ async function converse(
   const parsedTwo = second.ok ? parseReply(second.raw, userText) : null;
   if (parsedTwo === null) {
     // The first text stands. With no items, say so, so the user is not left with "I will look".
-    const none = items.length > 0 ? "" : `\n\n${updates.nearbySearched ? TEXT.noUpdates : TEXT.noNearbyCheck}`;
+    const none = items.length > 0 ? "" : `\n\n${updates.nearbySearched ? notes.none : notes.noNearbyCheck}`;
     return { outcome: "ok", response: fromReply({ ...one, text: one.text + none }, updates) };
   }
   // wants_updates on the second reply is ignored.
