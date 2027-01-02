@@ -7,8 +7,8 @@ const PROMPT = buildSystemPrompt();
 
 // ── system prompt ────────────────────────────────────────────────────────────
 
-Deno.test("the system prompt is under 7,500 characters and never changes, so it can be cached", () => {
-  assert(PROMPT.length < 7500, `${PROMPT.length} characters`);
+Deno.test("the system prompt is under 8,500 characters and never changes, so it can be cached", () => {
+  assert(PROMPT.length < 8500, `${PROMPT.length} characters`);
   assertEquals(buildSystemPrompt(), PROMPT);
 });
 
@@ -38,14 +38,20 @@ const RULES: [string, RegExp[]][] = [
     /mixed or unclear[^.]*keep the language you used last/i, /asks for Pidgin or English/i]],
   ["Pidgin", [/easy to follow across Nigeria/i, /no heavy slang/i, /every rule here also applies in Pidgin/i,
     /accept before SOS fit alert/i, /Write "that", not "dat"/, /"abeg" only means please/i]],
+  ["spotting Pidgin", [/Words like dey, wetin, abeg, wey, fit, una, or "go" for the future/, /That one pass me o! Na safety I sabi\./]],
   ["question marks", [/end every question you ask with a question mark/i, /still treat theirs as questions/i,
     /only on a real question/i]],
   ["SOS", [/swipe SOS to the right/i, /joined Safen and accepted/, /text message/, /press Send/,
     /Unless set to Contacts Only, it also notifies Safen users within about 3 km/]],
   ["contacts", [/five contacts/i, /must accept/i]],
   ["check-in", [/only while Safen is open on screen with internet/i, /locked, off or taken/,
-    /in the background or closed/, /until Safen is opened again/, /not protection/i, /Say this whenever you suggest or prepare one/,
-    /even while you are still asking for details/i]],
+    /in the background or closed/, /until Safen is opened again/, /not protection/i, /even while you are still asking for details/i]],
+  ["hiding example", [/No talk\. SOS dey here, but e no dey silent: phone go vibrate/]],
+  ["check-in example", [/e go alert your people only if Safen dey open for your screen and internet dey/,
+    /needs only a destination and a time/i, /alerts all accepted contacts, so never ask who to tell/i,
+    /Any reply that mentions check-in must carry this warning/i]],
+  ["no travel advice", [/whether an area or a trip is safe, give no advice of your own, such as which road to use/i]],
+  ["one area only", [/never offer to check another place/i]],
   ["share trip", [/in Network, open a contact who is on Safen, choose how long, then press Start Sharing/i]],
   ["helplines", [/public relations/i, /112 comes first/i]],
   ["reports", [/three steps/i, /medical/, /security/, /missing_person/,
